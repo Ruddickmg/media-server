@@ -3,7 +3,7 @@ let
   # standalone disko module so the installer and the running system agree.
   paths = import ./storage-paths.nix;
 in
-{ lib, pkgs-unstable, ... }:
+{ pkgs-unstable, ... }:
 {
   imports = [
     ./hardware-configuration.nix
@@ -46,8 +46,6 @@ in
   };
 
   boot.kernelParams = [
-    # disable monitor, no need for headless server
-    "video=eDP-1:d"
     # fix issues with sabrent external drive bay
     "usb-storage.quirks=174c:55aa:u"
     # don't put drive/ethernet hub to sleep
