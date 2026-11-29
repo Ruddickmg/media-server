@@ -14,21 +14,17 @@ Omit automatic steps from the README.md: anything the system does on its own mus
 
 ### Implementation-specific Details
 
-Belong as Nix comments alongside the code that configures them. Examples:
-- Systemd hardening directives — comment in the service module, not in README
+Nix comments are only for behavior that is not obvious from the options, or a tradeoff a future editor could accidentally reverse. Do not restate documentation, explain what a property does, or record why a value was chosen. Put durable project-wide reminders in this file instead.
+
+Examples:
+- non-obvious systemd hardening side effects — comment in the service module, not in README
 - declarr sync configuration — comment in `modules/declarr.nix`
 - Tailscale serve path setup — comment in `modules/services/tailscale.nix`
 - API key derivation — comment in the module that defines the key derivation
 
-### Why
-
-- README stays concise, focused on what a human needs to know
-- Code stays self-documenting — the implementation and its rationale live together
-- No stale documentation — comments next to code get updated when code changes
-
 ### This File
 
-Records project-wide conventions for LLM agents. Update it when new patterns are established.
+Records project-wide conventions and durable implementation reminders for LLM agents. Update it when new patterns are established.
 
 ## Never Commit
 
@@ -50,6 +46,12 @@ DO NOT touch `hosts/media-server/hardware-configuration.nix`. It is generated on
 ## NixOS configuration declaration
 
 Prefer declarative NixOS options over scripts whenever possible. Use `networking.nftables.tables` instead of shelling out to `nft`, and `boot.kernel.sysctl` instead of writing sysctl config files via `writeText`/`environment.etc`. Prefer `networking.firewall` options over ad-hoc firewall scripting. Reserve scripts (`writeShellScript`, `ExecStartPre/Post`) only for bugs and mitigation that cannot be expressed declaratively (e.g. netavark cleanup workaround).
+
+## Deluge tuning
+
+- `services.deluge.config` is the source of truth for keys Deluge exposes; ltConfig applies afterward and must not duplicate them.
+- Do not reintroduce peer/slot-scaled ltConfig buffers, request queues, or socket buffer sizes; they caused multi-gigabyte RSS on this host. Keep ltConfig bounded to SSD-specific overrides.
+- Deluge's Blocklist plugin has an upstream import bug; seed `blocklist.conf` once via tmpfiles `f` and never clobber it in `preStart`.
 
 ## /media union hardlink invariants
 
