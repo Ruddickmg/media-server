@@ -5,7 +5,12 @@
   ...
 }:
 let
-  inherit (lib) mkForce mkIf mkOption types;
+  inherit (lib)
+    mkForce
+    mkIf
+    mkOption
+    types
+    ;
   cfg = config.media-server.bazarr;
 in
 {
