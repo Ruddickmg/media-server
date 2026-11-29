@@ -28,16 +28,16 @@ let
           language = "en";
           hi = "False";
           forced = "True";
-          audioExclude = "False";
-          audioOnlyInclude = "False";
+          audio_exclude = "False";
+          audio_only_include = "False";
         }
         {
           id = 2;
           language = "en";
           hi = "False";
           forced = "False";
-          audioExclude = "False";
-          audioOnlyInclude = "False";
+          audio_exclude = "False";
+          audio_only_include = "False";
         }
       ];
       cutoff = null;
