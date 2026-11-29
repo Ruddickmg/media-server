@@ -5,7 +5,7 @@
   ...
 }:
 let
-  inherit (lib) mkIf mkOption types;
+  inherit (lib) mkForce mkIf mkOption types;
   cfg = config.media-server.bazarr;
 in
 {
@@ -61,34 +61,16 @@ in
         "/media/data/library/tv"
       ];
       serviceConfig = {
-        ProtectHome = true;
-        PrivateTmp = true;
-        NoNewPrivileges = true;
-        CapabilityBoundingSet = [ "" ];
-        ProtectKernelTunables = true;
-        ProtectKernelModules = true;
-        ProtectControlGroups = true;
-        RestrictRealtime = true;
-        SystemCallArchitectures = "native";
-        PrivateDevices = true;
-        LockPersonality = true;
-        RestrictNamespaces = true;
-        ProtectSystem = "strict";
-        ProtectClock = true;
+        # The unstable Bazarr module already declares most of the hardening.
+        # Keep only the host-specific overrides here.
+        ProtectSystem = mkForce "strict";
         PrivateMounts = true;
-        RemoveIPC = true;
+        KeyringMode = "private";
+        MemoryDenyWriteExecute = true;
         ReadWritePaths = [
           "/var/lib/bazarr"
-          "/media/data/torrents/complete"
-          "/media/data/library/movies"
-          "/media/data/library/tv"
+          "/media/data"
         ];
-        KeyringMode = "private";
-        RestrictSUIDSGID = true;
-        ProtectHostname = true;
-        ProtectProc = "invisible";
-        ProcSubset = "pid";
-        MemoryDenyWriteExecute = true;
       };
     };
   };
