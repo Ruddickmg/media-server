@@ -14,6 +14,8 @@ let
     ;
   cfg = config.media-server.bazarr;
 
+  secretDir = "/etc/nixos/secrets/bazarr";
+
   languageProfileId = 1;
   languageProfiles = [
     {
@@ -60,6 +62,10 @@ in
   };
 
   config = mkIf cfg.enable {
+    systemd.tmpfiles.rules = [
+      "d ${secretDir} 0700 root root -"
+    ];
+
     services.bazarr = {
       enable = true;
       package = pkgs-unstable.bazarr;
@@ -77,6 +83,45 @@ in
           serie_default_profile = languageProfileId;
           movie_default_enabled = true;
           movie_default_profile = languageProfileId;
+          use_embedded_subs = true;
+          embedded_subs_show_desired = true;
+          enabled_providers = [
+            "embeddedsubtitles"
+            "opensubtitlescom"
+            "subdl"
+            "tsukihime"
+            "subf2m"
+          ];
+        };
+        # Loaded by systemd at service start so they stay out of config.yaml
+        # and the Nix store.
+        opensubtitlescom = {
+          username._secret = "${secretDir}/opensubtitlescom-username";
+          password._secret = "${secretDir}/opensubtitlescom-password";
+          use_hash = true;
+          include_ai_translated = false;
+          include_machine_translated = false;
+        };
+        subdl = {
+          api_key._secret = "${secretDir}/subdl-api-key";
+          ai_translate = false;
+          include_ai_translated = false;
+        };
+        embeddedsubtitles = {
+          included_codecs = [
+            "ass"
+            "subrip"
+            "webvtt"
+            "mov_text"
+          ];
+          hi_fallback = false;
+          unknown_as_fallback = false;
+          fallback_lang = "en";
+        };
+        subf2m = {
+          verify_ssl = true;
+          # subf2m rejects requests without a user agent.
+          user_agent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/111.0.0.0 Safari/537.36";
         };
         auth = {
           apikey = config.media-server.apiKeys.bazarr;

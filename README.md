@@ -92,6 +92,9 @@ The system expects the flake at `/etc/nixos` and reads a few files from fixed lo
 | `/etc/nixos/secrets/tailscale-auth` | Reusable Tailscale auth key | You create it before installing ([step 5](#5-create-the-tailscale-auth-key)); gitignored |
 | `/etc/nixos/secrets/vpn-key` | WireGuard private key | You create it before enabling VPN (see [VPN confinement](#vpn-confinement)); gitignored |
 | `/etc/nixos/secrets/gotify-token` | Gotify app token for notifications | Created automatically on first boot — do not add it |
+| `/etc/nixos/secrets/bazarr/opensubtitlescom-username` | OpenSubtitles.com username | You create it on the server ([Bazarr — subtitle providers](#bazarr--subtitle-providers)); gitignored |
+| `/etc/nixos/secrets/bazarr/opensubtitlescom-password` | OpenSubtitles.com password | You create it on the server ([Bazarr — subtitle providers](#bazarr--subtitle-providers)); gitignored |
+| `/etc/nixos/secrets/bazarr/subdl-api-key` | SubDL API key | You create it on the server ([Bazarr — subtitle providers](#bazarr--subtitle-providers)); gitignored |
 
 The clone must leave the repo at `/etc/nixos` and tracking `origin/main`: the auto-update service pulls that branch on the server, so changes made on your workstation are pushed and then applied automatically.
 
@@ -399,6 +402,22 @@ Bazarr downloads both regular and forced English subtitles into the library. For
 3. Set **Auto-select subtitle mode** to **Shown with foreign audio**.
 
 This is an account-level Plex setting, so it cannot be set in NixOS.
+
+### Bazarr — subtitle providers
+
+Bazarr uses `opensubtitlescom`, `subdl`, `tsukihime`, `embeddedsubtitles`, and `subf2m` for English regular and forced subtitles across TV, movies, and anime. Create a free OpenSubtitles.com account and a free API key from your SubDL account panel, then write them to root-only files on the server (the directory is created automatically on rebuild):
+
+```bash
+printf '%s' '<opensubtitlescom-username>' | sudo tee /etc/nixos/secrets/bazarr/opensubtitlescom-username >/dev/null
+printf '%s' '<opensubtitlescom-password>' | sudo tee /etc/nixos/secrets/bazarr/opensubtitlescom-password >/dev/null
+printf '%s' '<subdl-api-key>' | sudo tee /etc/nixos/secrets/bazarr/subdl-api-key >/dev/null
+
+sudo chown root:root /etc/nixos/secrets/bazarr/*
+sudo chmod 600 /etc/nixos/secrets/bazarr/*
+sudo systemctl restart bazarr
+```
+
+Do not put these values in the flake; systemd loads them into Bazarr at service start.
 
 ### Plex — hardware transcoding
 
