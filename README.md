@@ -265,7 +265,7 @@ Running `tuios` directly on the server after `ssh` also works and starts the sam
 | Sonarr | 8989 | `https://media-server.tailbac0df.ts.net/sonarr` | Tailscale admin |
 | Radarr | 7878 | `https://media-server.tailbac0df.ts.net/radarr` | Tailscale admin |
 | Lidarr | 8686 | `https://media-server.tailbac0df.ts.net/lidarr` | Tailscale admin |
-| Bazarr | 6767 | `https://media-server.tailbac0df.ts.net/bazarr` | Tailscale admin |
+| Bazarr | 6767 | `https://media-server.tailbac0df.ts.net/bazarr` | Tailscale admin (no Bazarr login) |
 | autobrr | 7474 | `https://media-server.tailbac0df.ts.net/autobrr` | Tailscale admin |
 | Seerr | 5055 | `https://media-server.tailbac0df.ts.net/seerr` (also root `/`) | Plex sign-in (all Tailscale users) |
 | Profilarr | 6865 | `https://media-server.tailbac0df.ts.net:6868` | Onboarding wizard |
