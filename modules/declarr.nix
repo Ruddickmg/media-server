@@ -59,6 +59,7 @@ let
 
       downloadClient.Deluge = {
         implementation = "Deluge";
+        removeCompletedDownloads = false;
         fields = {
           host = "127.0.0.1";
           port = 8112;
@@ -102,6 +103,7 @@ let
 
       downloadClient.Deluge = {
         implementation = "Deluge";
+        removeCompletedDownloads = false;
         fields = {
           host = "127.0.0.1";
           port = 8112;
@@ -143,6 +145,7 @@ let
 
       downloadClient.Deluge = {
         implementation = "Deluge";
+        removeCompletedDownloads = false;
         fields = {
           host = "127.0.0.1";
           port = 8112;

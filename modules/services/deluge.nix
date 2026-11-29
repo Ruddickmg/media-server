@@ -199,7 +199,8 @@ in
         max_active_downloading = 5;
         max_active_seeding = -1;
 
-        # Deluge must not delete torrent data: Cleanuparr owns hardlink cleanup.
+        # Deluge must not delete torrent data. Cleanuparr removes torrents only
+        # after the library hardlink disappears.
         stop_seed_at_ratio = cfg.seedRatioLimit != -1.0;
         stop_seed_ratio = cfg.seedRatioLimit;
         seed_time_limit = cfg.seedTimeLimit;
