@@ -442,7 +442,7 @@ The server hardware-transcodes with the host CPU's integrated GPU (Intel Quick S
 To confirm the driver loaded after any change:
 
 ```bash
-nix shell nixpkgs#vainfo -c vainfo
+nix shell nixpkgs#libva-utils -c vainfo
 ```
 
 `Driver version: Intel iHD` in the output means Plex can use the GPU. If that command reports no driver at all, the config is wrong for the host. Plex falls back to software automatically for anything the hardware cannot handle.
