@@ -57,10 +57,11 @@ in
         RestrictRealtime = true;
         SystemCallArchitectures = "native";
         RemoveIPC = true;
+        # /media/data as one bind: separate entries become different vfsmounts,
+        # and link(2) from torrents/complete to library/movies fails EXDEV.
         ReadWritePaths = [
           "/var/lib/radarr"
-          "/media/data/torrents/complete"
-          "/media/data/library/movies"
+          "/media/data"
         ];
         KeyringMode = "private";
         RestrictSUIDSGID = true;

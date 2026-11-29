@@ -351,10 +351,16 @@ in
           "/media/data/torrents/xseeds"
           "/media/data/library/movies"
           "/media/data/library/tv"
+          "/media/data/library/music"
         ];
         after = [ "cross-seed.service" ];
         serviceConfig = {
           Type = "oneshot";
+          # Primary group media for the same FUSE reason as the cross-seed
+          # daemon: rdfind creates hardlinks through the mergerfs union.
+          User = "cross-seed";
+          Group = "media";
+          UMask = "0002";
           # Single entry spanning every tree rdfind hardlinks between: with
           # ProtectSystem=strict each ReadWritePaths entry is a separate bind
           # mount and link(2) fails EXDEV across binds even on the same
@@ -383,7 +389,7 @@ in
           TimeoutStartSec = 0;
           Nice = 19;
           IOSchedulingClass = "idle";
-          ExecStart = "${pkgs.rdfind}/bin/rdfind -makeresultsfile false -makehardlinks true /media/data/torrents/complete /media/data/torrents/xseeds /media/data/library/movies /media/data/library/tv";
+          ExecStart = "${pkgs.rdfind}/bin/rdfind -makeresultsfile false -makehardlinks true /media/data/torrents/complete /media/data/torrents/xseeds /media/data/library/movies /media/data/library/tv /media/data/library/music";
         };
       };
     };

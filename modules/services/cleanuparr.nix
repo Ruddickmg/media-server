@@ -134,31 +134,6 @@ let
           action = "Delete";
         };
       }
-      {
-        name = "public-ratio";
-        body = {
-          name = "public-ratio";
-          # Deluge exposes these as Label plugin labels. Private-trackers are
-          # deliberately excluded: their ratio goals stay with the *arr apps.
-          categories = [
-            "radarr"
-            "tv-sonarr"
-            "lidarr"
-            "cross-seed"
-          ];
-          trackerPatterns = [ ];
-          tagsAny = [ ];
-          tagsAll = [ ];
-          privacyType = "Public";
-          maxRatio = 1;
-          minSeedTime = 24;
-          maxSeedTime = -1;
-          minSeeders = 0;
-          maxInactiveDays = -1;
-          deleteSourceFiles = true;
-          action = "Delete";
-        };
-      }
     ]
   );
 
@@ -168,7 +143,8 @@ let
       targetCategory = "cleanuparr-unlinked";
       useTag = false;
       # Only links in the library count. Links inside the torrent tree (the
-      # source copy and cross-seed's link) must not mask an orphaned download.
+      # source copy and cross-seed's link) must not mask an orphaned download,
+      # so deleting a library file cascades to every torrent-side copy.
       ignoredRootDirs = [ "/media/data/torrents" ];
       categories = [
         "radarr"
@@ -181,7 +157,7 @@ let
 
   orphanedConfigFile = pkgs.writeText "cleanuparr-orphaned-config.json" (
     builtins.toJSON {
-      enabled = true;
+      enabled = false;
       scanDirectories = [
         "/media/data/torrents/complete"
         "/media/data/torrents/xseeds"
