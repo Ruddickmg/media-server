@@ -40,6 +40,7 @@ in
           base_url = "/bazarr";
           use_sonarr = true;
           use_radarr = true;
+          use_plex = true;
         };
         sonarr = {
           ip = "127.0.0.1";
@@ -54,6 +55,20 @@ in
           base_url = "/";
           apikey = config.media-server.apiKeys.radarr;
           full_update = "Daily";
+        };
+        plex = {
+          ip = "127.0.0.1";
+          port = 32400;
+          ssl = false;
+          auth_method = "apikey";
+          apikey = config.media-server.apiKeys.plex;
+          # The token is declarative plaintext, so do not let Bazarr treat it as
+          # an encrypted value left behind by the web UI.
+          apikey_encrypted = false;
+          movie_library = [ "Movies" ];
+          series_library = [ "Tv Shows" ];
+          update_movie_library = true;
+          update_series_library = true;
         };
       };
     };

@@ -53,6 +53,10 @@ in
         default = key "cross-seed";
         description = "API key for cross-seed";
       };
+      plex = lib.mkOption {
+        type = lib.types.str;
+        description = "Plex X-Plex-Token used by Bazarr";
+      };
     };
 
     administrators = lib.mkOption {
