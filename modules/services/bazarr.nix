@@ -123,6 +123,7 @@ in
         };
         auth = {
           apikey = config.media-server.apiKeys.bazarr;
+          type = null;
         };
         sonarr = {
           ip = "127.0.0.1";
