@@ -53,6 +53,16 @@ in
         default = key "cross-seed";
         description = "API key for cross-seed";
       };
+      bazarr = lib.mkOption {
+        type = lib.types.str;
+        default = key "bazarr";
+        description = "API key for Bazarr";
+      };
+      plex = lib.mkOption {
+        type = lib.types.str;
+        default = "/run/media-server/plex-token";
+        description = "Path to the runtime file containing the Plex X-Plex-Token extracted from Preferences.xml";
+      };
     };
 
     administrators = lib.mkOption {
@@ -64,6 +74,36 @@ in
   };
 
   config = {
+    systemd.services.plex-token = {
+      description = "Extract Plex X-Plex-Token for shared use";
+      wantedBy = [ "multi-user.target" ];
+      path = [
+        pkgs.coreutils
+        pkgs.xmlstarlet
+      ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        RuntimeDirectory = "media-server";
+        RuntimeDirectoryMode = "0700";
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectHome = true;
+        ProtectSystem = "strict";
+        ReadOnlyPaths = [ "/var/lib/plex" ];
+      };
+      script = ''
+        prefs="/var/lib/plex/Plex Media Server/Preferences.xml"
+        token=""
+        if [ -f "$prefs" ]; then
+          token=$(xmlstarlet sel -t -v "string(/Preferences/@PlexOnlineToken)" "$prefs" 2>/dev/null || true)
+        fi
+        printf '%s' "$token" > ${config.media-server.apiKeys.plex}.tmp
+        chmod 600 ${config.media-server.apiKeys.plex}.tmp
+        mv -f ${config.media-server.apiKeys.plex}.tmp ${config.media-server.apiKeys.plex}
+      '';
+    };
+
     # Pin gids to their current server values. Auto-assigned gids shift whenever
     # the set of declared groups changes; that drift left the persistent media
     # tree's files on stale numeric gids (the hardlink breakage). Pinning freezes

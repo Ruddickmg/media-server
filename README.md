@@ -92,6 +92,9 @@ The system expects the flake at `/etc/nixos` and reads a few files from fixed lo
 | `/etc/nixos/secrets/tailscale-auth` | Reusable Tailscale auth key | You create it before installing ([step 5](#5-create-the-tailscale-auth-key)); gitignored |
 | `/etc/nixos/secrets/vpn-key` | WireGuard private key | You create it before enabling VPN (see [VPN confinement](#vpn-confinement)); gitignored |
 | `/etc/nixos/secrets/gotify-token` | Gotify app token for notifications | Created automatically on first boot — do not add it |
+| `/etc/nixos/secrets/bazarr/opensubtitlescom-username` | OpenSubtitles.com username | You create it on the server ([Bazarr — subtitle providers](#bazarr--subtitle-providers)); gitignored |
+| `/etc/nixos/secrets/bazarr/opensubtitlescom-password` | OpenSubtitles.com password | You create it on the server ([Bazarr — subtitle providers](#bazarr--subtitle-providers)); gitignored |
+| `/etc/nixos/secrets/bazarr/subdl-api-key` | SubDL API key | You create it on the server ([Bazarr — subtitle providers](#bazarr--subtitle-providers)); gitignored |
 
 The clone must leave the repo at `/etc/nixos` and tracking `origin/main`: the auto-update service pulls that branch on the server, so changes made on your workstation are pushed and then applied automatically.
 
@@ -390,6 +393,36 @@ Leave Plex library deletion enabled so Plex and Cleanuparr handle removals toget
    - **TV Shows** → `/media/data/library/tv`
    - **Music** → `/media/data/library/music`
 
+### Plex — subtitles
+
+Claim Plex before Bazarr starts. If you claim it after the first rebuild, run:
+
+```bash
+sudo systemctl restart plex-token.service bazarr.service
+```
+
+For forced subtitles to show only during foreign-language dialogue, sign in at `https://app.plex.tv/desktop/#!/settings/account` and under **Audio & Subtitle Settings**:
+
+1. Enable **Automatically select audio and subtitle tracks**.
+2. Set **Preferred audio language** and **Preferred subtitle language** to English.
+3. Set **Auto-select subtitle mode** to **Shown with foreign audio**.
+
+This is an account-level Plex setting, so it cannot be set in NixOS.
+
+### Bazarr — subtitle providers
+
+Create a free OpenSubtitles.com account and a free SubDL API key, then write them to the server:
+
+```bash
+printf '%s' '<opensubtitlescom-username>' | sudo tee /etc/nixos/secrets/bazarr/opensubtitlescom-username >/dev/null
+printf '%s' '<opensubtitlescom-password>' | sudo tee /etc/nixos/secrets/bazarr/opensubtitlescom-password >/dev/null
+printf '%s' '<subdl-api-key>' | sudo tee /etc/nixos/secrets/bazarr/subdl-api-key >/dev/null
+
+sudo chown root:root /etc/nixos/secrets/bazarr/*
+sudo chmod 600 /etc/nixos/secrets/bazarr/*
+sudo systemctl restart bazarr
+```
+
 ### Plex — hardware transcoding
 
 The server hardware-transcodes with the host CPU's integrated GPU (Intel Quick Sync). Turn it on in the dashboard:
@@ -471,7 +504,7 @@ disko.devices.disk.main.device = "/dev/nvme0n1";  # or /dev/sda, /dev/vda, etc.
 
 ### API keys
 
-Keys are derived deterministically from the hostname. To override any of them, set the option in your host config:
+Keys are derived deterministically from the hostname. To override one, set the option in your host config:
 
 ```nix
 { ... }: {
