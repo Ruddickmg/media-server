@@ -94,13 +94,6 @@ in
         reverse_proxy http://127.0.0.1:6767
       }
 
-      # Bazarr root-relative static assets (Vue.js app)
-      handle /static/* {
-        @notAdmin expression `{is_admin} != "yes"`
-        respond @notAdmin "Unauthorized" 401
-        reverse_proxy http://127.0.0.1:6767
-      }
-
       # autobrr — baseUrl + baseUrlModeLegacy=false in the app; no strip needed
       handle /autobrr* {
         @notAdmin expression `{is_admin} != "yes"`

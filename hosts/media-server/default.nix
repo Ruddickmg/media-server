@@ -38,7 +38,11 @@ in
   ];
 
   # we don't use jellyseerr, it is causing issues when attempting to start seerr so disabling it here
-  disabledModules = [ "jellyseerr.nix" ];
+  disabledModules = [
+    "jellyseerr.nix"
+    # Replaced by the nixpkgs-unstable module in flake.nix, which supports settings.
+    "services/misc/bazarr.nix"
+  ];
 
   boot.loader = {
     systemd-boot.enable = true;
