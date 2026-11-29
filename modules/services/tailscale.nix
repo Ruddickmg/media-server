@@ -52,6 +52,13 @@ in
 
   services.caddy = {
     enable = true;
+    # Tailscale Serve terminates TLS and proxies over loopback HTTP; trust it so
+    # X-Forwarded-Proto=https reaches apps instead of being replaced with http.
+    globalConfig = ''
+      servers {
+        trusted_proxies static 127.0.0.1/32 ::1/128
+      }
+    '';
     virtualHosts.":8080".extraConfig = ''
       bind 127.0.0.1
 
