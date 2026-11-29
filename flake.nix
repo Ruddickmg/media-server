@@ -134,6 +134,9 @@
         specialArgs = { inherit pkgs-unstable declarr; };
         modules = [
           { nixpkgs.hostPlatform = system; }
+          # Bazarr 1.6.2 is packaged from unstable; use its module too so
+          # services.bazarr.settings is available.
+          "${nixpkgs-unstable}/nixos/modules/services/misc/bazarr.nix"
           disko.nixosModules.disko
           declarr.nixosModules.default
           home-manager.nixosModules.home-manager
@@ -149,6 +152,9 @@
         specialArgs = { inherit pkgs-unstable declarr; };
         modules = [
           { nixpkgs.hostPlatform = system; }
+          # Bazarr 1.6.2 is packaged from unstable; use its module too so
+          # services.bazarr.settings is available.
+          "${nixpkgs-unstable}/nixos/modules/services/misc/bazarr.nix"
           disko.nixosModules.disko
           declarr.nixosModules.default
           home-manager.nixosModules.home-manager
