@@ -390,6 +390,16 @@ Leave Plex library deletion enabled so Plex and Cleanuparr handle removals toget
    - **TV Shows** → `/media/data/library/tv`
    - **Music** → `/media/data/library/music`
 
+### Plex — subtitles
+
+Bazarr downloads both regular and forced English subtitles into the library. For Plex to show forced subtitles only during foreign-language dialogue, sign in at `https://app.plex.tv/desktop/#!/settings/account` and under **Audio & Subtitle Settings**:
+
+1. Enable **Automatically select audio and subtitle tracks**.
+2. Set **Preferred audio language** and **Preferred subtitle language** to English.
+3. Set **Auto-select subtitle mode** to **Shown with foreign audio**.
+
+This is an account-level Plex setting, so it cannot be set in NixOS.
+
 ### Plex — hardware transcoding
 
 The server hardware-transcodes with the host CPU's integrated GPU (Intel Quick Sync). Turn it on in the dashboard:
