@@ -395,7 +395,13 @@ Leave Plex library deletion enabled so Plex and Cleanuparr handle removals toget
 
 ### Plex — subtitles
 
-Bazarr downloads both regular and forced English subtitles into the library. For Plex to show forced subtitles only during foreign-language dialogue, sign in at `https://app.plex.tv/desktop/#!/settings/account` and under **Audio & Subtitle Settings**:
+Claim Plex before Bazarr starts. If you claim it after the first rebuild, run:
+
+```bash
+sudo systemctl restart plex-token.service bazarr.service
+```
+
+For forced subtitles to show only during foreign-language dialogue, sign in at `https://app.plex.tv/desktop/#!/settings/account` and under **Audio & Subtitle Settings**:
 
 1. Enable **Automatically select audio and subtitle tracks**.
 2. Set **Preferred audio language** and **Preferred subtitle language** to English.
@@ -405,7 +411,7 @@ This is an account-level Plex setting, so it cannot be set in NixOS.
 
 ### Bazarr — subtitle providers
 
-Bazarr uses `opensubtitlescom`, `subdl`, `tsukihime`, `embeddedsubtitles`, and `subf2m` for English regular and forced subtitles across TV, movies, and anime. Create a free OpenSubtitles.com account and a free API key from your SubDL account panel, then write them to root-only files on the server (the directory is created automatically on rebuild):
+Create a free OpenSubtitles.com account and a free SubDL API key, then write them to the server:
 
 ```bash
 printf '%s' '<opensubtitlescom-username>' | sudo tee /etc/nixos/secrets/bazarr/opensubtitlescom-username >/dev/null
@@ -416,8 +422,6 @@ sudo chown root:root /etc/nixos/secrets/bazarr/*
 sudo chmod 600 /etc/nixos/secrets/bazarr/*
 sudo systemctl restart bazarr
 ```
-
-Do not put these values in the flake; systemd loads them into Bazarr at service start.
 
 ### Plex — hardware transcoding
 
@@ -500,7 +504,7 @@ disko.devices.disk.main.device = "/dev/nvme0n1";  # or /dev/sda, /dev/vda, etc.
 
 ### API keys
 
-Keys are derived deterministically from the hostname. To override any of them, set the option in your host config:
+Keys are derived deterministically from the hostname. To override one, set the option in your host config:
 
 ```nix
 { ... }: {

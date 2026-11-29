@@ -93,8 +93,6 @@ in
             "subf2m"
           ];
         };
-        # Loaded by systemd at service start so they stay out of config.yaml
-        # and the Nix store.
         opensubtitlescom = {
           username._secret = "${secretDir}/opensubtitlescom-username";
           password._secret = "${secretDir}/opensubtitlescom-password";
@@ -145,9 +143,8 @@ in
           port = 32400;
           ssl = false;
           auth_method = "apikey";
-          apikey = config.media-server.apiKeys.plex;
-          # The token is declarative plaintext, so do not let Bazarr treat it as
-          # an encrypted value left behind by the web UI.
+          # Shared runtime token file populated by plex-token.service.
+          apikey._secret = config.media-server.apiKeys.plex;
           apikey_encrypted = false;
           movie_library = [ "Movies" ];
           series_library = [ "Tv Shows" ];
@@ -158,6 +155,8 @@ in
     };
 
     systemd.services.bazarr = {
+      after = [ "plex-token.service" ];
+      wants = [ "plex-token.service" ];
       # The union must be mounted before Bazarr scans/writes subtitles.
       unitConfig.RequiresMountsFor = [
         "/media/data/torrents/complete"
