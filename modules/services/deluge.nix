@@ -21,68 +21,26 @@ let
 
   blocklistUrl = "https://github.com/colindean/transmission-blocklist/releases/latest/download/blocklist.gz";
 
-  blocklistConfig = pkgs.writeText "blocklist.conf" (
-    builtins.toJSON {
-      url = blocklistUrl;
-      load_on_start = true;
-      check_after_days = 3;
-      timeout = 600;
-      try_times = 3;
-      whitelisted = [ ];
-    }
-  );
+  blocklistConf = {
+    url = blocklistUrl;
+    load_on_start = true;
+    check_after_days = 3;
+    timeout = 600;
+    try_times = 3;
+    whitelisted = [ ];
+  };
 
-  # ltConfig — Deluge plugin for direct libtorrent tuning.
-  #
-  # Deluge 2.2.0 ships libtorrent 2.0.12. Its disk I/O uses mmap and the kernel
-  # page cache, so libtorrent's old user-space cache knobs (cache_size,
-  # cache_expiry, use_read_cache, coalesce_*, read/write_cache_line_size, ...)
-  # are deprecated and do nothing here. They are deliberately absent.
-  #
-  # Deluge core.conf owns the settings it exposes (rate limits, connections,
-  # upload slots, active torrents). ltConfig applies settings on plugin enable,
-  # after PreferencesManager has applied core.conf, so duplicating those keys
-  # here would silently override the declarative Deluge values. Only
-  # libtorrent-specific knobs live in this map.
+  # ltConfig applies after core.conf; do not duplicate core.conf keys here.
   ltconfigPkg = pkgs.callPackage ../../pkgs/deluge-ltconfig { };
 
   ltconfigConf = pkgs.writeText "ltconfig.conf" (
     builtins.toJSON {
       apply_on_start = true;
       settings = {
-        active_dht_limit = 600;
-        active_tracker_limit = 2000;
         aio_threads = 16;
-        alert_queue_size = 10000;
-        allow_multiple_connections_per_ip = false;
-        allowed_fast_set_size = 0;
-        checking_mem_usage = 2048;
-        choking_algorithm = 0;
-        close_redundant_connections = true;
-        dht_upload_rate_limit = 20000;
-        file_pool_size = 500;
-        # libtorrent 2.0 split hash threads out of aio_threads. These only
-        # affect full rechecks, but make them quick on the SSD tier.
         hashing_threads = 4;
-        inactivity_timeout = 60;
-        listen_queue_size = 3000;
-        max_allowed_in_request_queue = 2000;
-        max_failcount = 1;
-        max_http_recv_buffer_size = 6291456;
-        max_out_request_queue = 1500;
-        max_peer_recv_buffer_size = 5242880;
-        max_queued_disk_bytes = 7340032;
-        max_rejects = 10;
-        mixed_mode_algorithm = 0;
-        no_atime_storage = true;
-        peer_timeout = 20;
-        # Ask for adjacent 4 MiB piece extents: less random I/O on downloads
-        # with small piece sizes.
         piece_extent_affinity = true;
-        request_timeout = 10;
-        send_buffer_low_watermark = 1048576;
-        send_buffer_watermark = 3145728;
-        send_buffer_watermark_factor = 150;
+        max_queued_disk_bytes = 268435456;
       };
     }
   );
@@ -164,10 +122,7 @@ in
       };
       thresholdGiB = mkOption {
         type = types.int;
-        # At 4 Gbps (~500 MB/s) a 5 GiB margin is gone in ~10 seconds. Keep a
-        # margin well above the SSD reserve (50 GiB) but below the tiering
-        # critical threshold, so a runaway download is caught before the disk
-        # mover or a full filesystem becomes the emergency brake.
+        # Keep above the SSD reserve and below the tiering critical threshold.
         default = 100;
         description = "Halt downloads when free space on checkPath drops below this many GiB";
       };
@@ -192,10 +147,7 @@ in
   config = mkIf cfg.enable {
     assertions = [
       {
-        # Deluge must never run with a route to the WAN. `useVpn` is
-        # vpnConfinement && vpn.enable, so without this assertion either flag
-        # being off would silently run the daemon (and deluge-web) in the root
-        # namespace, where it would leak torrent traffic.
+        # Never run Deluge without the VPN namespace kill switch.
         assertion = cfg.vpnConfinement && config.media-server.vpn.enable;
         message = "media-server.deluge requires media-server.deluge.vpnConfinement = true and media-server.vpn.enable = true; refusing to run Deluge outside the VPN namespace.";
       }
@@ -225,51 +177,29 @@ in
           6881
           6881
         ];
-        # Deluge/libtorrent uses OS-assigned ephemeral ports for outgoing
-        # connections by default. Explicitly setting outgoing_ports is not
-        # recommended: it limits the number of concurrent peers and breaks
-        # reconnection to the same client due to socket TIME_WAIT. See
-        # libtorrent docs: https://libtorrent.org/reference-Settings.html
-
-        # Peer discovery — irrelevant behind VPN/Tailscale; private trackers
-        # require DHT/PEX/LSD disabled. Disabling DHT also disables magnet
-        # metadata fetching. Keys are Deluge core.conf keys (preferencesmanager
-        # maps them to libtorrent enable_dht/enable_pex/enable_lsd).
+        # Private trackers require DHT/PEX/LSD disabled; magnets cannot fetch metadata.
         upnp = false;
         natpmp = false;
         lsd = false;
         dht = false;
         utpex = false;
 
-        # Bandwidth. Values are KiB/s; -1 means unlimited. Deluge maps these to
-        # libtorrent's download_rate_limit/upload_rate_limit, so -1 avoids the
-        # rate limiter entirely rather than setting a very high cap.
         max_download_speed = cfg.downloadSpeed;
         max_upload_speed = cfg.uploadSpeed;
 
-        # Connections. These and the queue limits below are the single source
-        # of truth: ltConfig must not duplicate them, because its apply_on_start
-        # settings are applied after this config and would silently win.
         max_connections_global = 2000;
         max_connections_per_torrent = 100;
         max_connections_per_second = 100;
         max_upload_slots_global = -1;
         max_upload_slots_per_torrent = -1;
         max_half_open_connections = 100;
-        # Don't let torrents with no payload traffic hold an active slot.
         dont_count_slow_torrents = true;
 
-        # No Deluge cache settings: libtorrent 2.0 uses mmap with the kernel
-        # page cache and ignores cache_size/cache_expiry.
-
-        # Queue — *arrs remove their own torrents via per-indexer goals
-        max_active_limit = 200;
+        max_active_limit = -1;
         max_active_downloading = 5;
-        max_active_seeding = 100;
+        max_active_seeding = -1;
 
-        # Seeding: *arrs set their own per-indexer goals; Cleanuparr owns removal
-        # and source-file deletion. Deluge may stop torrents at a ratio, but must
-        # never delete them itself or the hard-linked copies stay behind.
+        # Deluge must not delete torrent data: Cleanuparr owns hardlink cleanup.
         stop_seed_at_ratio = cfg.seedRatioLimit != -1.0;
         stop_seed_ratio = cfg.seedRatioLimit;
         seed_time_limit = cfg.seedTimeLimit;
@@ -282,10 +212,6 @@ in
         ${cfg.authUsername}:deluge:10
       '';
       user = "deluge";
-      # Primary group media, not deluge: it is the group a new inode gets, and
-      # the *arrs (Group=media) must be able to read what Deluge writes. Relying
-      # on the destination directory's setgid bit only covers directories the
-      # tmpfiles skeleton already created.
       group = "media";
       dataDir = "/var/lib/deluge";
     };
@@ -301,10 +227,7 @@ in
     systemd.services.deluged = mkMerge [
       {
         preStart = lib.mkAfter ''
-          # Restore torrent state from backup if corrupted or empty.
-          # An empty pickle dict serializes to < 100 bytes; any smaller file
-          # means Deluge wrote an empty state on a previous failed shutdown.
-          # Only restore if the backup is valid (passes gzip integrity check).
+          # Empty pickle dict is <100 bytes; restore only from a valid gzip backup.
           STATE_DIR="${config.services.deluge.dataDir}/.config/deluge/state"
           STATE_FILE="$STATE_DIR/torrents.state"
           BACKUP_FILE="${config.services.deluge.dataDir}/backup/deluge-state.tar.gz"
@@ -319,19 +242,12 @@ in
             fi
           fi
 
-          cp ${blocklistConfig} ${config.services.deluge.dataDir}/.config/deluge/blocklist.conf
-
-          # Install ltConfig plugin egg and declarative config
           configDir="${config.services.deluge.dataDir}/.config/deluge"
           mkdir -p "$configDir/plugins"
           cp -f ${ltconfigPkg}/share/deluge/plugins/*.egg "$configDir/plugins/"
           cp ${ltconfigConf} "$configDir/ltconfig.conf"
         '';
-        # The union (and therefore the torrent trees) must be mounted first.
-        # Include the branch mounts and /media itself so deluged waits for the
-        # SSD, HDD pool, and union before starting. nofail on those mounts means
-        # boot can proceed without a detached disk; this keeps deluged from
-        # touching a partial mount tree when that happens.
+        # nofail mounts can boot incomplete; wait for all media branches.
         unitConfig.RequiresMountsFor = [
           "/media"
           "/mnt/ssd"
@@ -340,8 +256,6 @@ in
           "/media/data/torrents/complete"
         ];
         serviceConfig = {
-          # nixpkgs already sets UMask=0002, keeping files group-writable so
-          # the *arr apps can hardlink and delete them.
           ProtectHome = true;
           PrivateTmp = true;
           NoNewPrivileges = true;
@@ -356,10 +270,7 @@ in
           ReadWritePaths = [
             "/var/lib/deluge"
             "/media/data/torrents"
-            # Allow the Execute plugin's subprocess to connect to the cross-seed
-            # webhook UNIX socket. ProtectSystem=strict remounts /run read-only;
-            # the kernel rejects connect() to a socket on a read-only mount, so
-            # the socket dir must be a read-write bind mount here.
+            # /run is read-only under ProtectSystem=strict; connect() to a socket there fails.
             "/run/cross-seed"
           ];
         };
@@ -367,11 +278,7 @@ in
       (mkIf useVpn {
         after = [
           "create-netns-${vpnNs}.service"
-          # Order after the tunnel so the namespace has a default route before
-          # the daemon starts shuffling torrents. Deliberately only `wants`:
-          # deluged has Restart=on-success, so Requires/BindsTo/PartOf on the
-          # wireguard unit would stop it on a tunnel restart and leave it dead.
-          # The namespace itself is the kill switch (lo + wg only, no veth).
+          # Only `wants`: Requires/BindsTo/PartOf would stop deluged on tunnel restart.
           "wireguard-wg-${vpnNs}.service"
         ];
         requires = [ "create-netns-${vpnNs}.service" ];
@@ -383,14 +290,18 @@ in
       })
     ];
 
-    # Label plugin labels. *arr apps only create labels when the download client
-    # is saved/tested (label.add); at grab time they only call label.set_torrent,
-    # which throws "Unknown Label" if the label is missing. Declare them so grabs
-    # can't silently fail again — they were lost once in the config-dir reset
-    # incidents. Cleanuparr also creates/moves torrents into the unlinked label
-    # when no library hardlink remains. "f" creates the file only if absent,
-    # preserving torrent->label mappings and manual labels. Runs after nixpkgs'
-    # "10-deluged" config-dir rule (lexicographic order).
+    # f preserves Deluge-managed last_update/list_* state.
+    systemd.tmpfiles.settings."90-deluge-blocklist" = {
+      "${config.services.deluge.dataDir}/.config/deluge/blocklist.conf".f = {
+        mode = "0644";
+        user = "deluge";
+        group = "deluge";
+        argument = builtins.toJSON blocklistConf;
+      };
+    };
+
+    # *arrs only call label.set_torrent at grab time; missing labels fail grabs.
+    # f preserves torrent->label mappings and manual labels.
     systemd.tmpfiles.settings."90-deluge-labels" = {
       "${config.services.deluge.dataDir}/.config/deluge/label.conf".f = {
         mode = "0644";
@@ -411,13 +322,8 @@ in
       };
     };
 
-    # Execute plugin: pre-seed the "Torrent Complete" command so the cross-seed
-    # on-completion webhook works with no Web UI step. Config format matches the
-    # plugin's ConfigManager defaults (commands are [id, event, command]
-    # arrays; event is the string "complete"; args passed to the script are
-    # $1=infoHash $2=name $3=download_location). "f" creates the file only if
-    # absent, preserving commands added via the UI. Runs after nixpkgs'
-    # "10-deluged" config-dir rule (lexicographic order).
+    # Commands are [id, event, command]; script args are $1=infoHash $2=name $3=dir.
+    # f preserves commands added via the UI.
     systemd.tmpfiles.settings."90-deluge-execute" = {
       "${config.services.deluge.dataDir}/.config/deluge/execute.conf".f = {
         mode = "0644";
@@ -484,20 +390,8 @@ in
       };
     };
 
-    # deluge-web does not connect to deluged unless told to: WebApi.enable()
-    # only calls web.connect() when web.conf's `default_daemon` is set, and a
-    # dropped connection is never retried (`_on_client_disconnect` just stops
-    # components). Nothing ever writes `default_daemon`, so on every boot the
-    # frontend sits at connected:false with torrents:null until someone clicks
-    # Connect in the UI. The *arrs read that as an empty Deluge, drop the
-    # completed downloads from their queue, and never import them.
-    #
-    # Seed `default_daemon` from the host list so each start connects by itself,
-    # and make the frontend follow the daemon's lifecycle so a deluged restart
-    # cannot leave it holding a dead connection.
-    #
-    # The frontend runs in the VPN namespace alongside the daemon, then is
-    # proxied back to the root namespace for the *arr apps.
+    # deluge-web only connects when web.conf has default_daemon and never retries;
+    # without it, *arrs see an empty Deluge and drop imports.
     systemd.services.delugeweb = mkIf useVpn {
       partOf = [ "deluged.service" ];
       after = [ "create-netns-${vpnNs}.service" ];
@@ -507,17 +401,11 @@ in
         hostlist="$configDir/hostlist.conf"
         webconf="$configDir/web.conf"
 
-        # deluge-web generates hostlist.conf on first run with a random host id.
-        # Seed the local daemon entry when it is missing so the id below exists
-        # on the very first start too.
         if [ ! -f "$hostlist" ]; then
           printf '%s\n' '{"hosts": [["localdaemon", "127.0.0.1", 58846, "localclient", "deluge"]]}' > "$hostlist"
         fi
 
-        # Merge instead of replacing: web.conf also holds the UI settings,
-        # session store and password hash that deluge-web rewrites at runtime.
-        # Deluge stores its config as two consecutive JSON objects (version
-        # then data); jq's filter runs over both and keeps that layout.
+        # web.conf holds two JSON objects and runtime UI state; merge in place.
         hostId=$(${pkgs.jq}/bin/jq -r '.hosts[0][0] // empty' "$hostlist" 2>/dev/null || true)
         if [ -n "$hostId" ]; then
           if [ -f "$webconf" ]; then
@@ -531,9 +419,7 @@ in
           fi
         fi
 
-        # deluged is Type=simple, so `after` only guarantees the process was
-        # spawned, not that its RPC port is bound. A connect failure at startup
-        # is permanent (no retry), so wait for the port before starting.
+        # Type=simple + no retry: wait for the RPC port before starting the frontend.
         for _ in $(${pkgs.coreutils}/bin/seq 60); do
           if (exec 3<>/dev/tcp/127.0.0.1/58846) 2>/dev/null; then break; fi
           sleep 1
@@ -620,12 +506,7 @@ in
       };
     };
 
-    # Keep ProtonVPN's NAT-PMP forwarded port in sync with Deluge's listen port.
-    # Proton assigns a random public port for both UDP and TCP; the mapping
-    # expires after 60 s, so we refresh every 45 s.  When the port changes we
-    # update Deluge via deluge-console (both run inside the VPN namespace, so
-    # the console connects to 127.0.0.1:58846 directly).  The thin client still
-    # reaches the daemon through proxy-deluge from the root namespace.
+    # Proton's NAT-PMP port expires after 60s and must be copied into Deluge.
     systemd.services.deluge-natpmp = mkIf useVpn {
       description = "Refresh ProtonVPN NAT-PMP port mapping and sync Deluge listen port";
       wantedBy = [ "multi-user.target" ];
@@ -653,8 +534,6 @@ in
         LAST_PORT=""
 
         while true; do
-          # Refresh both UDP and TCP mappings — Proton assigns the same public
-          # port for both.  Lifetime is 60 s; we refresh every 45 s.
           udp_out=$(natpmpc -a 1 0 udp 60 -g ${cfg.natpmpGateway}) \
             || { echo "natpmpc UDP request failed" >&2; exit 1; }
           tcp_out=$(natpmpc -a 1 0 tcp 60 -g ${cfg.natpmpGateway}) \
@@ -694,7 +573,6 @@ in
         Group = "deluge";
         Restart = "on-failure";
         RestartSec = "10s";
-        # Hardening — mirror the deluged service profile.
         ProtectHome = true;
         PrivateTmp = true;
         NoNewPrivileges = true;
@@ -723,20 +601,8 @@ in
       };
     };
 
-    # Disk-space download guard: halt Deluge downloads before the disk fills.
-    # The disk-full incident (100% btrfs allocation from a runaway download)
-    # truncated /etc/passwd and bricked boot, so this is a hard safety valve:
-    # when free space drops below the threshold, throttle the global download
-    # speed to 1 KiB/s — stopping downloads while leaving seeding untouched.
-    #
-    # The speed is 1, NOT 0: Deluge maps max_download_speed to libtorrent's
-    # download_rate_limit, where 0 means "unlimited" — a naive 0 would do
-    # nothing. The configured resume speed may itself be -1 (unlimited), which
-    # deluge-console accepts, so the guard restores exactly what core.conf has.
-    # A state marker makes the unit idempotent so config --set only fires on
-    # transitions. The console connects to 127.0.0.1:58846 from the root
-    # namespace (same path the *arr apps use) — via proxy-deluge when
-    # VPN-confined, directly otherwise — so no NetworkNamespacePath is needed.
+    # 0 means unlimited in libtorrent, so throttle to 1 KiB/s; seeding stays active.
+    # State marker keeps config --set transition-only. Console uses the proxied path.
     systemd.services.deluge-disk-guard = mkIf cfg.diskGuard.enable {
       description = "Halt Deluge downloads when disk space runs low";
       after = [ "deluged.service" ] ++ optionals useVpn [ "proxy-deluge.service" ];
@@ -799,7 +665,6 @@ in
         User = "deluge";
         Group = "deluge";
         Type = "oneshot";
-        # Hardening — mirror the deluge-natpmp service profile.
         ProtectHome = true;
         PrivateTmp = true;
         NoNewPrivileges = true;
@@ -825,7 +690,7 @@ in
         ReadWritePaths = [
           config.services.deluge.dataDir
         ];
-        # Read the Gotify app token (0600 root:gotify-readers) for notifications.
+        # Gotify token is 0600 root:gotify-readers.
         SupplementaryGroups = mkIf cfg.diskGuard.notify [ "gotify-readers" ];
       };
     };
@@ -834,8 +699,8 @@ in
       description = "Check Deluge disk-space guard";
       wantedBy = [ "timers.target" ];
       timerConfig = {
-        # Sub-minute checks are needed now that an unlimited download can
-        # consume gigabytes in seconds. Persistent only applies to OnCalendar.
+        # OnUnitActiveSec alone leaves Trigger: n/a; OnActiveSec supplies the first run.
+        OnActiveSec = "${toString cfg.diskGuard.intervalSeconds}s";
         OnUnitActiveSec = "${toString cfg.diskGuard.intervalSeconds}s";
         AccuracySec = "1s";
       };
