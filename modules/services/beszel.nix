@@ -52,6 +52,9 @@ in
       openFirewall = false;
       environment = {
         PORT = "45876";
+        EXTRA_FILESYSTEMS = "/mnt/ssd__cache,/mnt/hdd1__cold-storage";
+        # Prevent statfs polling from waking the noauto HDD mount.
+        DISK_USAGE_CACHE = "5m";
       };
       environmentFile = "/var/lib/beszel-agent/env";
     };
