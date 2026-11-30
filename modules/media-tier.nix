@@ -613,16 +613,22 @@ let
 
     # Log why this pass runs before touching Deluge, so a hung pause/resume is
     # always attributable to a pass that reached a threshold.
+    start_reason="scheduled window"
+    [ "$CRITICAL_ONLY" = "1" ] && start_reason="critical fill guard"
     if [ "$DRY_RUN" = "1" ]; then
       if [ "$CRITICAL_ONLY" = "1" ]; then
         log "dry run at ''${used}% (critical ''${CRITICAL}%); previewing coldest NAS and media data"
       else
         log "dry run at ''${used}% (window $WINDOWS); previewing coldest NAS and media data"
       fi
-    elif [ "$CRITICAL_ONLY" = "1" ]; then
-      log "SSD at ''${used}% (critical ''${CRITICAL}%); moving coldest NAS and media data now"
     else
-      log "SSD at ''${used}% (window $WINDOWS); moving coldest NAS and media data"
+      if [ "$CRITICAL_ONLY" = "1" ]; then
+        log "SSD at ''${used}% (critical ''${CRITICAL}%); moving coldest NAS and media data now"
+      else
+        log "SSD at ''${used}% (window $WINDOWS); moving coldest NAS and media data"
+      fi
+      notify_gotify "media-tier started" \
+        "SSD at ''${used}% (''${start_reason}); moving coldest NAS and media data."
     fi
 
     # Dry runs are pure inspection: never touch Deluge, SnapRAID, or the
@@ -704,7 +710,10 @@ let
     if [ "$DRY_RUN" = "1" ]; then
       log "dry run complete; would leave SSD at ''${projected_pct}%"
     else
-      log "finished; SSD at $(usage_pct "$SSD")%"
+      final_pct=$(usage_pct "$SSD")
+      log "finished; SSD at ''${final_pct:-unknown}% after ''${SECONDS}s"
+      notify_gotify "media-tier finished" \
+        "Move complete in ''${SECONDS}s; SSD at ''${final_pct:-unknown}% after moving coldest NAS and media data."
     fi
   '';
 in
