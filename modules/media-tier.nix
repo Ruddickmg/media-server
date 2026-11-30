@@ -155,6 +155,14 @@ let
       df --output=pcent "$1" 2>/dev/null | awk 'NR==2 {gsub(/%/,""); print $1}'
     }
 
+    # The queue loops stop as soon as the SSD is below the low threshold, which
+    # closes the pipe while sort is still writing its remaining output. sort
+    # reports that as EPIPE. Drop only that expected message so a genuine sort
+    # failure still reaches the journal.
+    sort_stderr_filter() {
+      gawk '!/Broken pipe/ && $0 != "sort: write error"'
+    }
+
     deluge_cmd() {
       local limit=$1
       shift
@@ -288,12 +296,14 @@ let
 
     # The scheduled and critical units share one non-blocking lock. A timer
     # firing while the other pass is running must not kill it mid-copy; the
-    # later run simply exits and the next tick will check again.
+    # later run simply exits and the next tick will check again. The
+    # auto-update and auto-reboot units take the same lock, so a rebuild or
+    # kernel reboot cannot run while a pass owns it (and vice versa).
     LOCK_FILE="$SSD/.media-tier.lock"
     ACTIVE_FILE="$SSD/.media-tier.active"
     exec 9>"$LOCK_FILE" || { log "cannot open $LOCK_FILE"; exit 1; }
     if ! flock -n 9; then
-      log "another media-tier pass is already running; exiting"
+      log "media-tier lock is held by another pass or a system update; exiting"
       exit 0
     fi
 
@@ -682,7 +692,7 @@ let
     done < <(find "$SSD/data/nas" "$SSD/data/library" "$SSD/data/torrents/complete" \
                "$SSD/data/torrents/xseeds" -xdev -type f \
                -printf '%A@\t%T@\t%D:%i\t%p\0' 2>/dev/null \
-             | sort -z -t $'\t' -k1,1n -k3,3)
+             | sort -z -t $'\t' -k1,1n -k3,3 2> >(sort_stderr_filter))
 
     used_now=$(current_pct)
     if [ "$STOPPED" = "0" ] && [ "''${#fallback_entries[@]}" -gt 0 ] \
@@ -702,7 +712,7 @@ let
           *) STOPPED=1; break ;;
         esac
       done < <(printf '%s\0' "''${fallback_entries[@]}" \
-               | sort -z -t $'\t' -k2,2n)
+               | sort -z -t $'\t' -k2,2n 2> >(sort_stderr_filter))
     elif [ "''${#fallback_entries[@]}" -gt 0 ] && [ "$STOPPED" = "0" ]; then
       log "left ''${#fallback_entries[@]} grace-protected file(s) untouched"
     fi
