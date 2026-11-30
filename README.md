@@ -191,6 +191,8 @@ journalctl -u media-tier -f
 
 The mover pauses Deluge for the duration and resumes only the torrents that were active before the pass; torrents you paused manually stay paused. Dry runs do not pause Deluge or stop SnapRAID.
 
+The auto-update rebuild and the daily kernel reboot check also skip their run while a pass is in progress, so neither can restart the system mid-move. They try again on their next scheduled check.
+
 ### SnapRAID parity
 
 SnapRAID is preconfigured but disabled. It protects the HDD data disks against a disk failure; the SSD is not covered. NAS data under `data/nas` is covered by the same array. To enable it:

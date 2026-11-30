@@ -4,6 +4,15 @@
   config,
   ...
 }:
+let
+  # The mover holds this lock for the whole pass and the kernel releases it if
+  # the mover dies, so it is safe to treat it as authoritative (unlike the
+  # .media-tier.active marker, which can be left behind by SIGKILL). Taking the
+  # lock here keeps a rebuild from restarting media-tier mid-move, and keeps a
+  # new pass from starting while the rebuild runs.
+  ssdPath = config.media-server.storage.ssdPath or "/mnt/ssd";
+  moverLockFile = "${ssdPath}/.media-tier.lock";
+in
 {
   systemd.tmpfiles.settings."10-auto-update" = lib.mkIf config.media-server.deluge.enable {
     "/var/lib/deluge/backup".d = {
@@ -26,6 +35,7 @@
       pkgs.curl
       pkgs.gnutar
       pkgs.gzip
+      pkgs.util-linux
     ];
     serviceConfig = {
       Type = "oneshot";
@@ -36,6 +46,21 @@
     script = ''
       set -euo pipefail
       TOKEN=$(cat ${config.media-server.gotifyTokenFile} 2>/dev/null || echo "")
+
+      # Skip the whole update while a mover pass holds the lock. ActiveState
+      # alone is not enough: the mover may be between systemd start and flock,
+      # and the lock is the only race-free test.
+      if mountpoint -q ${lib.escapeShellArg ssdPath}; then
+        if ! exec 9>${lib.escapeShellArg moverLockFile}; then
+          echo "cannot open media-tier lock; deferring auto-update" >&2
+          exit 1
+        fi
+        if ! flock -n 9; then
+          echo "media-tier pass active; deferring auto-update to the next timer tick"
+          exit 0
+        fi
+      fi
+
       git fetch origin
       if ! git diff --quiet HEAD origin/main; then
         # Backup Deluge state before applying any configuration changes.

@@ -288,12 +288,14 @@ let
 
     # The scheduled and critical units share one non-blocking lock. A timer
     # firing while the other pass is running must not kill it mid-copy; the
-    # later run simply exits and the next tick will check again.
+    # later run simply exits and the next tick will check again. The
+    # auto-update and auto-reboot units take the same lock, so a rebuild or
+    # kernel reboot cannot run while a pass owns it (and vice versa).
     LOCK_FILE="$SSD/.media-tier.lock"
     ACTIVE_FILE="$SSD/.media-tier.active"
     exec 9>"$LOCK_FILE" || { log "cannot open $LOCK_FILE"; exit 1; }
     if ! flock -n 9; then
-      log "another media-tier pass is already running; exiting"
+      log "media-tier lock is held by another pass or a system update; exiting"
       exit 0
     fi
 
