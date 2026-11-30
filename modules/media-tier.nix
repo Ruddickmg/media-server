@@ -17,6 +17,7 @@ let
   delugeConsole = "${config.services.deluge.package}/bin/deluge-console";
   delugeUser = config.services.deluge.user;
   delugeDataDir = config.services.deluge.dataDir;
+  gotifyTokenFile = config.media-server.gotifyTokenFile;
 
   # SMB shares are bind-mounted, so smbstatus reports either the /media union
   # path or these top-level mounts. Both are mapped back to raw SSD paths before
@@ -38,6 +39,7 @@ let
     ];
     path = with pkgs; [
       coreutils
+      curl
       findutils
       gawk
       jq
@@ -71,8 +73,20 @@ let
       # ProtectProc/ProcSubset (fuser needs the process table).
       # The mover writes through the raw SSD/HDD paths, never the union, so
       # its unlinks do not generate union inotify events. smbstatus needs
-      # Samba's state/lock dirs.
-      ReadWritePaths = [ cfg.ssdPath ] ++ hddMounts ++ [ delugeDataDir ];
+      # both the public and the private listener's state/lock dirs.
+      ReadWritePaths = [
+        cfg.ssdPath
+        delugeDataDir
+        "/var/lock/samba"
+        "/var/lib/samba"
+        "/var/cache/samba"
+        "/run/samba"
+        "/var/lock/samba-private"
+        "/var/lib/samba-private"
+        "/var/cache/samba-private"
+        "/run/samba-private"
+      ]
+      ++ hddMounts;
       RestrictAddressFamilies = [
         "AF_UNIX"
         "AF_INET"
@@ -97,11 +111,23 @@ let
     WINDOWS=${lib.escapeShellArg (lib.concatStringsSep "," tier.windowTimes)}
     MIN_FREE_KIB=${toString minFreeKiB}
     # Two short checks separated by this delay close most SMB/Deluge open-file
-    # races before rsync --remove-source-files deletes the source.
+    # races before a hardlink group is copied to staging.
     SETTLE_SECONDS=5
     HDD_MOUNTS=(${lib.escapeShellArgs hddMounts})
     CONSOLE_CMD="connect 127.0.0.1:58846 localclient deluge;"
-    PAUSED=0
+    # deluge-console can hang forever on connection/twisted errors. Every call
+    # is bounded so a stuck console cannot wedge the pass and leave torrents
+    # paused until the next manual intervention. --kill-after guarantees the
+    # process dies even if it ignores SIGTERM while holding the daemon socket.
+    DELUGE_INFO_TIMEOUT=20
+    DELUGE_CMD_TIMEOUT=15
+    GOTIFY_TOKEN_FILE=${lib.escapeShellArg gotifyTokenFile}
+    DELUGE_TOUCHED=0
+    DELUGE_SNAPSHOT_OK=0
+    SNAPRAID_STOPPED_SYNC=0
+    SNAPRAID_STOPPED_SCRUB=0
+    STAGE_DIR=""
+    declare -a DELUGE_IDS=() DELUGE_PAUSED_BEFORE=()
 
     DRY_RUN=0
     CRITICAL_ONLY=0
@@ -112,56 +138,156 @@ let
         *) echo "media-tier: unknown argument: $arg" >&2; exit 2 ;;
       esac
     done
-    if [ "$DRY_RUN" = "1" ] && [ "$CRITICAL_ONLY" = "1" ]; then
-      echo "media-tier: --dry-run and --critical-only are mutually exclusive" >&2
-      exit 2
-    fi
 
     log() { echo "media-tier: $*" >&2; }
+
+    notify_gotify() {
+      local title=$1 message=$2 token
+      [ -r "$GOTIFY_TOKEN_FILE" ] || return 0
+      token=$(cat "$GOTIFY_TOKEN_FILE" 2>/dev/null || true)
+      [ -n "$token" ] || return 0
+      curl -sf --connect-timeout 2 -X POST "http://127.0.0.1:6789/message?token=$token" \
+        -F "title=$title" -F "message=$message" -F "priority=5" >/dev/null 2>&1 || true
+    }
 
     usage_pct() {
       # GNU df rejects -P together with --output ("mutually exclusive").
       df --output=pcent "$1" 2>/dev/null | awk 'NR==2 {gsub(/%/,""); print $1}'
     }
 
-    pause_deluge() {
+    deluge_cmd() {
+      local limit=$1
+      shift
+      timeout --kill-after=5s -s TERM "''${limit}s" \
+        runuser -u ${lib.escapeShellArg delugeUser} -- \
+          env HOME=${lib.escapeShellArg delugeDataDir} TERM=dumb NO_COLOR=1 \
+        ${lib.escapeShellArg delugeConsole} "$CONSOLE_CMD $*" </dev/null
+    }
+
+    # Snapshot torrent IDs and their state before pausing. Only the torrents
+    # that were active here may be resumed afterwards; manually paused ones
+    # stay paused.
+    snapshot_deluge() {
+      local output line id="" saw_id=0
+      DELUGE_IDS=()
+      DELUGE_PAUSED_BEFORE=()
+      DELUGE_SNAPSHOT_OK=0
       if [ ! -x ${lib.escapeShellArg delugeConsole} ]; then
         log "deluge-console not found; skipping pause"
         return 0
       fi
-      if runuser -u ${lib.escapeShellArg delugeUser} -- env HOME=${lib.escapeShellArg delugeDataDir} \
-          ${lib.escapeShellArg delugeConsole} "$CONSOLE_CMD pause *" >/dev/null 2>&1; then
-        PAUSED=1
-        log "paused Deluge torrents"
+      if ! output=$(deluge_cmd "$DELUGE_INFO_TIMEOUT" "info -v" 2>/dev/null); then
+        log "warning: could not read Deluge torrent state; leaving torrents untouched"
+        return 0
+      fi
+      # Newer Deluge builds use a compact default info format without ID/State
+      # lines. -v restores them; strip any ANSI color codes before parsing.
+      output=$(printf '%s\n' "$output" \
+        | gawk '{gsub(/\033\[[0-9;]*[A-Za-z]/, ""); print}')
+      while IFS= read -r line; do
+        line=''${line%$'\r'}
+        if [[ "$line" =~ ID:[[:space:]]+([0-9a-fA-F]+)[[:space:]]*$ ]]; then
+          id=''${BASH_REMATCH[1]}
+          DELUGE_IDS+=("$id")
+          saw_id=1
+          continue
+        fi
+        if [[ "$line" =~ (State|Status):[[:space:]]*Paused([[:space:]]|$) ]] && [ -n "$id" ]; then
+          DELUGE_PAUSED_BEFORE+=("$id")
+        fi
+      done <<< "$output"
+      if [ "$saw_id" = "0" ]; then
+        log "warning: Deluge info did not list torrent IDs; leaving torrents untouched"
+        return 0
+      fi
+      DELUGE_SNAPSHOT_OK=1
+    }
+
+    was_paused_before() {
+      local id=$1 paused
+      for paused in "''${DELUGE_PAUSED_BEFORE[@]}"; do
+        [ "$paused" = "$id" ] && return 0
+      done
+      return 1
+    }
+
+    pause_deluge() {
+      snapshot_deluge
+      [ "$DELUGE_SNAPSHOT_OK" = "1" ] || return 0
+      # Set this before pause so a partially successful pause is still restored.
+      DELUGE_TOUCHED=1
+      if deluge_cmd "$DELUGE_CMD_TIMEOUT" "pause *" >/dev/null 2>&1; then
+        log "paused ''${#DELUGE_IDS[@]} Deluge torrent(s) for the move"
       else
-        log "warning: could not pause Deluge; continuing (open files are skipped)"
+        log "warning: could not pause Deluge; will still restore tracked torrents"
       fi
     }
 
     resume_deluge() {
-      if [ "$PAUSED" = "1" ]; then
-        runuser -u ${lib.escapeShellArg delugeUser} -- env HOME=${lib.escapeShellArg delugeDataDir} \
-          ${lib.escapeShellArg delugeConsole} "$CONSOLE_CMD resume *" >/dev/null 2>&1 \
-          || log "warning: could not resume Deluge"
-        PAUSED=0
+      [ "$DELUGE_TOUCHED" = "1" ] || return 0
+      local id args=()
+      for id in "''${DELUGE_IDS[@]}"; do
+        was_paused_before "$id" && continue
+        args+=("$id")
+      done
+      if [ "''${#args[@]}" -eq 0 ]; then
+        log "no Deluge torrents to resume; manually paused torrents left paused"
+      elif deluge_cmd "$DELUGE_CMD_TIMEOUT" "resume ''${args[*]}" >/dev/null 2>&1; then
+        log "resumed ''${#args[@]} Deluge torrent(s); manually paused torrents left paused"
+      else
+        log "warning: could not resume all Deluge torrents"
       fi
+      DELUGE_TOUCHED=0
     }
 
     stop_snapraid() {
-      local active=0
-      systemctl is-active --quiet snapraid-sync.service && active=1
-      systemctl is-active --quiet snapraid-scrub.service && active=1
-      [ "$active" = "1" ] || return 0
+      local stopping=0
+      if systemctl is-active --quiet snapraid-sync.service; then
+        SNAPRAID_STOPPED_SYNC=1
+        stopping=1
+      fi
+      if systemctl is-active --quiet snapraid-scrub.service; then
+        SNAPRAID_STOPPED_SCRUB=1
+        stopping=1
+      fi
+      [ "$stopping" = "1" ] || return 0
       log "stopping SnapRAID before moving data"
       systemctl stop snapraid-sync.service snapraid-scrub.service >/dev/null 2>&1 \
         || log "warning: could not stop SnapRAID"
+    }
+
+    restart_snapraid() {
+      local restarted=0 details=""
+      if [ "$SNAPRAID_STOPPED_SYNC" = "1" ]; then
+        if systemctl restart snapraid-sync.timer >/dev/null 2>&1; then
+          restarted=1
+          details="snapraid-sync"
+        else
+          log "warning: could not restart snapraid-sync.timer"
+        fi
+        SNAPRAID_STOPPED_SYNC=0
+      fi
+      if [ "$SNAPRAID_STOPPED_SCRUB" = "1" ]; then
+        if systemctl restart snapraid-scrub.timer >/dev/null 2>&1; then
+          restarted=1
+          [ -n "$details" ] && details="$details and "
+          details="''${details}snapraid-scrub"
+        else
+          log "warning: could not restart snapraid-scrub.timer"
+        fi
+        SNAPRAID_STOPPED_SCRUB=0
+      fi
+      if [ "$restarted" = "1" ]; then
+        notify_gotify "SnapRAID timer restarted" \
+          "media-tier stopped $details mid-run while moving data; restarted its timer because parity work was interrupted."
+      fi
     }
 
     mountpoint -q "$SSD" || { log "$SSD is not a mount point"; exit 0; }
     mountpoint -q "$HDD_POOL" || { log "$HDD_POOL is not a mount point"; exit 0; }
 
     # The scheduled and critical units share one non-blocking lock. A timer
-    # firing while the other pass is running must not kill it mid-rsync; the
+    # firing while the other pass is running must not kill it mid-copy; the
     # later run simply exits and the next tick will check again.
     LOCK_FILE="$SSD/.media-tier.lock"
     ACTIVE_FILE="$SSD/.media-tier.active"
@@ -171,16 +297,36 @@ let
       exit 0
     fi
 
+    remove_stage() {
+      [ -n "$STAGE_DIR" ] || return 0
+      if [ -d "$STAGE_DIR" ]; then
+        rm -rf -- "$STAGE_DIR" || log "warning: could not remove staging dir $STAGE_DIR"
+      fi
+      STAGE_DIR=""
+    }
+
     # SnapRAID uses this marker as a start condition, so a sync/scrub timer
-    # cannot begin while a real mover pass is relocating files.
+    # cannot begin while a real mover pass is relocating files. The lock is
+    # released by the kernel even after SIGKILL, so any marker found after
+    # acquiring it is from a dead pass and must not block parity forever.
     cleanup() {
-      resume_deluge
       rm -f "$ACTIVE_FILE"
+      resume_deluge
+      remove_stage
+      restart_snapraid
     }
     trap cleanup EXIT
     trap 'cleanup; exit 143' TERM
     trap 'cleanup; exit 130' INT
-    printf '%s\n' "$$" > "$ACTIVE_FILE" || { log "cannot write $ACTIVE_FILE"; exit 1; }
+
+    if [ -e "$ACTIVE_FILE" ]; then
+      active_age=0
+      active_mtime=$(stat -c '%Y' "$ACTIVE_FILE" 2>/dev/null || echo 0)
+      now=$(date +%s 2>/dev/null || echo 0)
+      active_age=$((now - active_mtime))
+      log "clearing stale $ACTIVE_FILE from a previous pass (age ''${active_age}s)"
+      rm -f "$ACTIVE_FILE" || { log "cannot clear $ACTIVE_FILE"; exit 1; }
+    fi
 
     if ! read -r ssd_size_kib ssd_used_kib < <(df -Pk "$SSD" 2>/dev/null | awk 'NR==2 {print $2, $3}'); then
       log "cannot read capacity of $SSD"
@@ -278,15 +424,25 @@ let
     move_candidate() {
       local key=$1 path=$2 class=$3 phase=$4 seen_name=$5
       local -n seen=$seen_name
-      local -a links rel stat_before=()
-      local i l skip size_kib target used stat_after
+      local -a links rel stat_before=() installed_rels=()
+      local i l r installed skip size_kib target used stat_after
+      local first_inode stage_inode rollback_failed=0
 
       [ -n "''${seen[$key]:-}" ] && return 0
       seen[$key]=1
 
+      # Incomplete torrents must stay on the SSD: Deluge finishes downloads
+      # there, and moving them would strand active downloads on the HDD.
+      case "$path" in
+        "$SSD/data/torrents/incomplete"/*) return 0 ;;
+      esac
+
       # Every hardlink to this inode, including library, torrent, and
-      # cross-seed copies, moves in one rsync so -H preserves the link set.
-      mapfile -d "" -t links < <(find "$SSD/data" -xdev -samefile "$path" -print0 2>/dev/null | sort -z)
+      # cross-seed copies, moves as one group. Prune incomplete so a link from
+      # an active download can never be pulled into the relocation set.
+      mapfile -d "" -t links < <(find "$SSD/data" -xdev \
+        -path "$SSD/data/torrents/incomplete" -prune -o \
+        -samefile "$path" -print0 2>/dev/null | sort -z)
       [ "''${#links[@]}" -gt 0 ] || return 0
 
       # Samba and other processes may hold either the raw branch path or the
@@ -349,9 +505,75 @@ let
         return 0
       fi
 
-      if ! (cd "$SSD" && rsync -axHAXWES --preallocate --remove-source-files --relative \
-            "''${rel[@]}" "$target/"); then
-        log "rsync failed; stopping"
+      # Copy the whole inode group to a staging directory on the destination
+      # disk first. Sources are removed only after every staged link has been
+      # installed on the HDD, so an interrupted copy cannot split hardlinks.
+      mkdir -p -- "$target/.rsync-partial" || {
+        log "cannot create staging parent on $target; stopping"
+        return 2
+      }
+      STAGE_DIR=$(mktemp -d "$target/.rsync-partial/media-tier.XXXXXX") || {
+        log "cannot create staging dir on $target; stopping"
+        return 2
+      }
+
+      if ! (cd "$SSD" && rsync -axHAXWES --preallocate --relative \
+            "''${rel[@]}" "$STAGE_DIR/"); then
+        log "staged copy failed; sources left in place"
+        remove_stage
+        return 2
+      fi
+
+      first_inode=$(stat -c '%D:%i' "$STAGE_DIR/''${rel[0]}" 2>/dev/null)
+      if [ -z "$first_inode" ]; then
+        log "staged copy is missing its first link; sources left in place"
+        remove_stage
+        return 2
+      fi
+      for r in "''${rel[@]}"; do
+        stage_inode=$(stat -c '%D:%i' "$STAGE_DIR/$r" 2>/dev/null)
+        if [ "$stage_inode" != "$first_inode" ]; then
+          log "staged copy did not preserve hardlinks; sources left in place: $r"
+          remove_stage
+          return 2
+        fi
+        if [ -e "$target/$r" ] || [ -L "$target/$r" ]; then
+          log "target already exists; sources left in place: $r"
+          remove_stage
+          return 0
+        fi
+      done
+
+      for r in "''${rel[@]}"; do
+        if ! mkdir -p -- "$(dirname -- "$target/$r")"; then
+          log "cannot create target directory; sources left in place: $r"
+          remove_stage
+          return 2
+        fi
+      done
+
+      for r in "''${rel[@]}"; do
+        if mv -n -- "$STAGE_DIR/$r" "$target/$r" \
+           && [ ! -e "$STAGE_DIR/$r" ] && [ ! -L "$STAGE_DIR/$r" ]; then
+          installed_rels+=("$r")
+        else
+          log "install failed; rolling group back: $r"
+          for installed in "''${installed_rels[@]}"; do
+            if [ -e "$target/$installed" ] && [ ! -e "$STAGE_DIR/$installed" ]; then
+              mv -f -- "$target/$installed" "$STAGE_DIR/$installed" \
+                || { log "warning: rollback failed for $installed"; rollback_failed=1; }
+            fi
+          done
+          [ "$rollback_failed" = "1" ] && log "warning: staged copies remain under $STAGE_DIR"
+          remove_stage
+          return 2
+        fi
+      done
+
+      remove_stage
+
+      if ! rm -f -- "''${links[@]}"; then
+        log "warning: could not remove some source files; installed HDD copies are complete"
         return 2
       fi
 
@@ -389,17 +611,36 @@ let
     projected_used_kib=$ssd_used_kib
     projected_pct=$((projected_used_kib * 100 / ssd_size_kib))
 
-    # Dry runs are pure inspection: never touch Deluge or SnapRAID. A real pass
-    # may hit media at any point in either queue, so pause once for the whole
-    # pass and make sure parity work is not scanning half-moved inode groups.
-    [ "$DRY_RUN" = "1" ] || stop_snapraid
-    [ "$DRY_RUN" = "1" ] || pause_deluge
-    refresh_smb_active
-    if [ "$CRITICAL_ONLY" = "1" ]; then
-      log "SSD at ''${used}% (critical ''${CRITICAL}%); moving coldest NAS and media data now"
+    # Log why this pass runs before touching Deluge, so a hung pause/resume is
+    # always attributable to a pass that reached a threshold.
+    start_reason="scheduled window"
+    [ "$CRITICAL_ONLY" = "1" ] && start_reason="critical fill guard"
+    if [ "$DRY_RUN" = "1" ]; then
+      if [ "$CRITICAL_ONLY" = "1" ]; then
+        log "dry run at ''${used}% (critical ''${CRITICAL}%); previewing coldest NAS and media data"
+      else
+        log "dry run at ''${used}% (window $WINDOWS); previewing coldest NAS and media data"
+      fi
     else
-      log "SSD at ''${used}% (window $WINDOWS); moving coldest NAS and media data"
+      if [ "$CRITICAL_ONLY" = "1" ]; then
+        log "SSD at ''${used}% (critical ''${CRITICAL}%); moving coldest NAS and media data now"
+      else
+        log "SSD at ''${used}% (window $WINDOWS); moving coldest NAS and media data"
+      fi
+      notify_gotify "media-tier started" \
+        "SSD at ''${used}% (''${start_reason}); moving coldest NAS and media data."
     fi
+
+    # Dry runs are pure inspection: never touch Deluge, SnapRAID, or the
+    # active marker. A real pass writes the marker before pausing so parity
+    # work cannot begin while files are being relocated.
+    if [ "$DRY_RUN" = "0" ]; then
+      printf '%s %s\n' "$$" "$(date +%s 2>/dev/null || echo 0)" > "$ACTIVE_FILE" \
+        || { log "cannot write $ACTIVE_FILE"; exit 1; }
+      stop_snapraid
+      pause_deluge
+    fi
+    refresh_smb_active
 
     declare -A SEEN_PRIMARY=() SEEN_FALLBACK=() FALLBACK_COLLECTED=()
     fallback_entries=()
@@ -469,7 +710,10 @@ let
     if [ "$DRY_RUN" = "1" ]; then
       log "dry run complete; would leave SSD at ''${projected_pct}%"
     else
-      log "finished; SSD at $(usage_pct "$SSD")%"
+      final_pct=$(usage_pct "$SSD")
+      log "finished; SSD at ''${final_pct:-unknown}% after ''${SECONDS}s"
+      notify_gotify "media-tier finished" \
+        "Move complete in ''${SECONDS}s; SSD at ''${final_pct:-unknown}% after moving coldest NAS and media data."
     fi
   '';
 in

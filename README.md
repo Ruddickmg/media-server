@@ -156,7 +156,7 @@ Add each additional data disk to `hddDisks`; both mergerfs pools pick it up auto
 
 ### SSD-to-HDD mover
 
-The mover checks every 15 minutes to see how much space there is on the ssd. If the usage has gone above 85%, then it will move data onto the hdd drives until the ssd usage is below 60%.
+The mover checks every 15 minutes to see how much space there is on the SSD. If usage has gone above 85%, it moves data onto the HDD drives until the SSD is below 60%. It also runs at 03:00.
 
 To change the thresholds or schedule, set them in your host config:
 
@@ -166,11 +166,12 @@ media-server.storage.ssdReserveGiB = 50; # keep this much SSD free for new write
 media-server.storage.tiering = {
   enable = true;
   highPercent = 85;            # start a pass at or above this SSD usage
+  criticalPercent = 90;        # run immediately at or above this SSD usage
   lowPercent = 50;             # keep moving until the SSD is below this usage
   minFreeGiB = 150;            # never fill an HDD past this reserve
   checkIntervalMinutes = 15;   # how often to check for bursts
   neverAccessedGraceDays = 14; # grace period for files never read since written
-  time = "02:00";              # additional full-pass OnCalendar time
+  windowTimes = [ "03:00" ];   # additional full-pass OnCalendar times
 };
 ```
 
@@ -178,6 +179,7 @@ Preview what it would move without changing anything:
 
 ```bash
 sudo media-tier --dry-run
+sudo media-tier --dry-run --critical-only  # preview the immediate-fill path
 ```
 
 Run it now instead of waiting for the timer:
@@ -187,7 +189,7 @@ sudo systemctl start media-tier
 journalctl -u media-tier -f
 ```
 
-The mover pauses Deluge for the duration and resumes it afterwards. Because it resumes every torrent, torrents you paused manually will also resume.
+The mover pauses Deluge for the duration and resumes only the torrents that were active before the pass; torrents you paused manually stay paused. Dry runs do not pause Deluge or stop SnapRAID.
 
 ### SnapRAID parity
 
@@ -362,16 +364,16 @@ Either or both can be set independently. When unset, there is no limit.
 
 ### Disk-space download guard
 
-Deluge halts downloads when free disk space runs low (preventing the disk-full failure that can corrupt the system). By default it stops downloads when free space on the 4TB SSD data mount (`/mnt/ssd`) drops below **5 GB** and resumes when it recovers above **10 GB**, checking every minute. The guard watches the SSD, not the `/media` union, because downloads land on the SSD first.
+Deluge halts downloads when free disk space runs low (preventing the disk-full failure that can corrupt the system). By default it stops downloads when free space on the 4TB SSD data mount (`/mnt/ssd`) drops below **100 GiB** and resumes when it recovers above **200 GiB**, checking every 10 seconds. The guard watches the SSD, not the `/media` union, because downloads land on the SSD first.
 
 To adjust, configure in your host config:
 
 ```nix
-media-server.deluge.diskGuard.checkPath = "/mnt/ssd";  # mount whose free space is monitored
-media-server.deluge.diskGuard.thresholdGiB = 8;   # halt below 8 GB free
-media-server.deluge.diskGuard.resumeGiB = 15;     # resume above 15 GB free
-media-server.deluge.diskGuard.intervalMins = 5;   # check every 5 minutes
-media-server.deluge.diskGuard.notify = false;     # disable Gotify alerts
+media-server.deluge.diskGuard.checkPath = "/mnt/ssd";       # mount whose free space is monitored
+media-server.deluge.diskGuard.thresholdGiB = 100;           # halt below 100 GiB free
+media-server.deluge.diskGuard.resumeGiB = 200;              # resume above 200 GiB free
+media-server.deluge.diskGuard.intervalSeconds = 10;         # check every 10 seconds
+media-server.deluge.diskGuard.notify = false;               # disable Gotify alerts
 ```
 
 ### Deleting media completely
