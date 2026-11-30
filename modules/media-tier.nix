@@ -85,7 +85,8 @@ let
         "/var/lib/samba-private"
         "/var/cache/samba-private"
         "/run/samba-private"
-      ] ++ hddMounts;
+      ]
+      ++ hddMounts;
       RestrictAddressFamilies = [
         "AF_UNIX"
         "AF_INET"
