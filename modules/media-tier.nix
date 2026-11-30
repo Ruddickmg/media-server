@@ -114,6 +114,12 @@ let
     SETTLE_SECONDS=5
     HDD_MOUNTS=(${lib.escapeShellArgs hddMounts})
     CONSOLE_CMD="connect 127.0.0.1:58846 localclient deluge;"
+    # deluge-console can hang forever on connection/twisted errors. Every call
+    # is bounded so a stuck console cannot wedge the pass and leave torrents
+    # paused until the next manual intervention. --kill-after guarantees the
+    # process dies even if it ignores SIGTERM while holding the daemon socket.
+    DELUGE_INFO_TIMEOUT=20
+    DELUGE_CMD_TIMEOUT=15
     GOTIFY_TOKEN_FILE=${lib.escapeShellArg gotifyTokenFile}
     DELUGE_TOUCHED=0
     DELUGE_SNAPSHOT_OK=0
@@ -149,8 +155,12 @@ let
     }
 
     deluge_cmd() {
-      runuser -u ${lib.escapeShellArg delugeUser} -- env HOME=${lib.escapeShellArg delugeDataDir} \
-        ${lib.escapeShellArg delugeConsole} "$CONSOLE_CMD $*"
+      local limit=$1
+      shift
+      timeout --kill-after=5s -s TERM "''${limit}s" \
+        runuser -u ${lib.escapeShellArg delugeUser} -- \
+          env HOME=${lib.escapeShellArg delugeDataDir} TERM=dumb NO_COLOR=1 \
+        ${lib.escapeShellArg delugeConsole} "$CONSOLE_CMD $*" </dev/null
     }
 
     # Snapshot torrent IDs and their state before pausing. Only the torrents
@@ -165,7 +175,7 @@ let
         log "deluge-console not found; skipping pause"
         return 0
       fi
-      if ! output=$(deluge_cmd "info -v" 2>/dev/null); then
+      if ! output=$(deluge_cmd "$DELUGE_INFO_TIMEOUT" "info -v" 2>/dev/null); then
         log "warning: could not read Deluge torrent state; leaving torrents untouched"
         return 0
       fi
@@ -205,7 +215,7 @@ let
       [ "$DELUGE_SNAPSHOT_OK" = "1" ] || return 0
       # Set this before pause so a partially successful pause is still restored.
       DELUGE_TOUCHED=1
-      if deluge_cmd "pause *" >/dev/null 2>&1; then
+      if deluge_cmd "$DELUGE_CMD_TIMEOUT" "pause *" >/dev/null 2>&1; then
         log "paused ''${#DELUGE_IDS[@]} Deluge torrent(s) for the move"
       else
         log "warning: could not pause Deluge; will still restore tracked torrents"
@@ -214,19 +224,17 @@ let
 
     resume_deluge() {
       [ "$DELUGE_TOUCHED" = "1" ] || return 0
-      local id resumed=0 failed=0
+      local id args=()
       for id in "''${DELUGE_IDS[@]}"; do
         was_paused_before "$id" && continue
-        if deluge_cmd "resume $id" >/dev/null 2>&1; then
-          resumed=$((resumed + 1))
-        else
-          failed=1
-        fi
+        args+=("$id")
       done
-      if [ "$failed" = "1" ]; then
-        log "warning: could not resume all Deluge torrents"
+      if [ "''${#args[@]}" -eq 0 ]; then
+        log "no Deluge torrents to resume; manually paused torrents left paused"
+      elif deluge_cmd "$DELUGE_CMD_TIMEOUT" "resume ''${args[*]}" >/dev/null 2>&1; then
+        log "resumed ''${#args[@]} Deluge torrent(s); manually paused torrents left paused"
       else
-        log "resumed ''${resumed} Deluge torrent(s); manually paused torrents left paused"
+        log "warning: could not resume all Deluge torrents"
       fi
       DELUGE_TOUCHED=0
     }
@@ -602,16 +610,8 @@ let
     projected_used_kib=$ssd_used_kib
     projected_pct=$((projected_used_kib * 100 / ssd_size_kib))
 
-    # Dry runs are pure inspection: never touch Deluge, SnapRAID, or the
-    # active marker. A real pass writes the marker before pausing so parity
-    # work cannot begin while files are being relocated.
-    if [ "$DRY_RUN" = "0" ]; then
-      printf '%s %s\n' "$$" "$(date +%s 2>/dev/null || echo 0)" > "$ACTIVE_FILE" \
-        || { log "cannot write $ACTIVE_FILE"; exit 1; }
-      stop_snapraid
-      pause_deluge
-    fi
-    refresh_smb_active
+    # Log why this pass runs before touching Deluge, so a hung pause/resume is
+    # always attributable to a pass that reached a threshold.
     if [ "$DRY_RUN" = "1" ]; then
       if [ "$CRITICAL_ONLY" = "1" ]; then
         log "dry run at ''${used}% (critical ''${CRITICAL}%); previewing coldest NAS and media data"
@@ -623,6 +623,17 @@ let
     else
       log "SSD at ''${used}% (window $WINDOWS); moving coldest NAS and media data"
     fi
+
+    # Dry runs are pure inspection: never touch Deluge, SnapRAID, or the
+    # active marker. A real pass writes the marker before pausing so parity
+    # work cannot begin while files are being relocated.
+    if [ "$DRY_RUN" = "0" ]; then
+      printf '%s %s\n' "$$" "$(date +%s 2>/dev/null || echo 0)" > "$ACTIVE_FILE" \
+        || { log "cannot write $ACTIVE_FILE"; exit 1; }
+      stop_snapraid
+      pause_deluge
+    fi
+    refresh_smb_active
 
     declare -A SEEN_PRIMARY=() SEEN_FALLBACK=() FALLBACK_COLLECTED=()
     fallback_entries=()
