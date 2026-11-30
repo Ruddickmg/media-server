@@ -101,6 +101,15 @@ in
         Global maximum upload speed in KiB/s. -1.0 means unlimited.
       '';
     };
+    maxActiveDownloads = mkOption {
+      type = types.int;
+      default = 15;
+      description = ''
+        Maximum simultaneous active downloads (Deluge max_active_downloading).
+        -1 means unlimited, but keep this bounded to leave CPU, RAM, and disk
+        I/O headroom for Plex.
+      '';
+    };
     natpmpGateway = mkOption {
       type = types.str;
       default = "10.2.0.1";
@@ -196,7 +205,7 @@ in
         dont_count_slow_torrents = true;
 
         max_active_limit = -1;
-        max_active_downloading = 5;
+        max_active_downloading = cfg.maxActiveDownloads;
         max_active_seeding = -1;
 
         # Deluge must not delete torrent data. Cleanuparr removes torrents only

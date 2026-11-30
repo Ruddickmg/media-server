@@ -360,8 +360,6 @@ media-server.deluge.seedTimeLimit = 86400;   # stop after 60 days (in minutes)
 
 Either or both can be set independently. When unset, there is no limit.
 
-Cleanuparr removes public torrents at ratio 1 after 24 hours and deletes torrents with no remaining library hardlink. For each indexer, set seed goals in Prowlarr's **Settings → Indexers** (select an indexer → **Show Advanced**).
-
 ### Disk-space download guard
 
 Deluge halts downloads when free disk space runs low (preventing the disk-full failure that can corrupt the system). By default it stops downloads when free space on the 4TB SSD data mount (`/mnt/ssd`) drops below **5 GB** and resumes when it recovers above **10 GB**, checking every minute. The guard watches the SSD, not the `/media` union, because downloads land on the SSD first.
@@ -380,7 +378,11 @@ media-server.deluge.diskGuard.notify = false;     # disable Gotify alerts
 
 The SMB `media` share is read-only, so media cannot be deleted over the NAS. Delete over SSH or from the Plex UI.
 
-Cleanuparr scans hourly: torrents with no remaining library hardlink are moved to the `cleanuparr-unlinked` label and deleted with their source files; orphaned files under `complete/` and `xseeds/` are moved to `/media/data/torrents/orphaned` and purged after seven days. Open `https://media-server.tailbac0df.ts.net:11011` to review cleanup history.
+Open `https://media-server.tailbac0df.ts.net:11011` to review cleanup activity. Cleanuparr runs in dry-run mode by default; to apply cleanup actions, set:
+
+```nix
+media-server.cleanuparr.dryRun = false;
+```
 
 Leave Plex library deletion enabled so Plex and Cleanuparr handle removals together.
 

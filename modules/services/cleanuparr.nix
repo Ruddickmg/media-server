@@ -14,7 +14,7 @@ let
   generalConfigFile = pkgs.writeText "cleanuparr-general.json" (
     builtins.toJSON {
       displaySupportBanner = false;
-      dryRun = false;
+      dryRun = cfg.dryRun;
       httpMaxRetries = 3;
       httpTimeout = 100;
       httpCertificateValidation = "Enabled";
@@ -175,6 +175,11 @@ in
 {
   options.media-server.cleanuparr = {
     enable = lib.mkEnableOption "Cleanuparr torrent and media cleanup";
+    dryRun = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Run Cleanuparr in dry-run mode without applying cleanup actions.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
