@@ -1532,11 +1532,10 @@ in
           ExecStart = "${mover}/bin/media-tier --critical-only";
         };
       };
-      # Retry while Deluge and its proxy are still starting at boot. A
-      # successful pass exits cleanly and is not restarted.
+      # Retry while Deluge and its proxy are still starting after the recovery
+      # timer triggers. A successful pass exits cleanly and is not restarted.
       media-tier-recover = commonMoverService // {
         description = "Recover an interrupted SSD-to-HDD tier move";
-        wantedBy = [ "multi-user.target" ];
         wants = [
           "deluged.service"
           "proxy-deluge.service"
@@ -1554,6 +1553,18 @@ in
     };
 
     systemd.timers = {
+      # Activation starts only this timer, never the recovery service itself.
+      # OnActiveSec is relative to timer activation, so installing it during
+      # nixos-auto-update cannot immediately collide with the update's mover lock.
+      media-tier-recover = {
+        description = "Recover an interrupted SSD-to-HDD tier move after boot";
+        wantedBy = [ "timers.target" ];
+        timerConfig = {
+          OnActiveSec = "1min";
+          Persistent = false;
+        };
+      };
+
       media-tier = {
         description = "SSD-to-HDD tier mover (scheduled window)";
         wantedBy = [ "timers.target" ];
