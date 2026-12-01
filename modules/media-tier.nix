@@ -388,8 +388,8 @@ let
     }
 
     # Map the raw SSD links of one group to every Deluge torrent with a file at
-    # any of those paths. Exit 2 means the file data was incomplete, so the
-    # caller must fail closed and pause every active torrent for this group.
+    # any of those paths. Any nonzero exit means no trustworthy ID mapping is
+    # available, so the caller pauses every active torrent for this group.
     deluge_ids_for_links() {
       local rc=0
       if [ "$DELUGE_MAP_OK" != "1" ] || [ -z "$DELUGE_STATUS_FILE" ]; then
