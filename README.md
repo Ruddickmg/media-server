@@ -189,7 +189,7 @@ sudo systemctl start media-tier
 journalctl -u media-tier -f
 ```
 
-The mover pauses Deluge for the duration and resumes only the torrents that were active before the pass; torrents you paused manually stay paused. Dry runs do not pause Deluge or stop SnapRAID.
+The mover pauses only the torrents whose files belong to the group being moved, including original and cross-seed torrents. It resumes those torrents after the group finishes; torrents you paused manually stay paused. If the mover cannot reliably map a group to its torrents, it pauses every active torrent for that one group instead. A group that fails pause, copy, link verification, or removal is left in place, reported to Gotify, and skipped while the pass continues. Dry runs do not pause Deluge or stop SnapRAID. If a pass is interrupted (power loss or reboot), the next boot or mover run completes the in-flight group and resumes the torrents that were paused for it.
 
 The auto-update rebuild and the daily kernel reboot check also skip their run while a pass is in progress, so neither can restart the system mid-move. They try again on their next scheduled check.
 
