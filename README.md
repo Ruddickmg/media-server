@@ -156,7 +156,7 @@ Add each additional data disk to `hddDisks`; both mergerfs pools pick it up auto
 
 ### SSD-to-HDD mover
 
-The mover checks every 15 minutes to see how much space there is on the SSD. If usage has gone above 85%, it moves data onto the HDD drives until the SSD is below 60%. It also runs at 03:00.
+The mover checks every 15 minutes to see how much space there is on the SSD. If usage has gone above 85% it will stare a move at 3am, if usage has crossed 90% it will immediately move data onto the HDD drives until the SSD is below 60%.
 
 To change the thresholds or schedule, set them in your host config:
 
@@ -189,9 +189,7 @@ sudo systemctl start media-tier
 journalctl -u media-tier -f
 ```
 
-The mover pauses only the torrents whose files belong to the group being moved, including original and cross-seed torrents. It resumes those torrents after the group finishes; torrents you paused manually stay paused. If the mover cannot reliably map a group to its torrents, it pauses every active torrent for that one group instead. A group that fails pause, copy, link verification, or removal is left in place, reported to Gotify, and skipped while the pass continues. Dry runs do not pause Deluge or stop SnapRAID. If a pass is interrupted (power loss or reboot), the next boot or mover run completes the in-flight group and resumes the torrents that were paused for it.
-
-The auto-update rebuild and the daily kernel reboot check also skip their run while a pass is in progress, so neither can restart the system mid-move. They try again on their next scheduled check.
+The mover ignores torrents int the `/media/data/torrents/incomplete` directory (incomplete torrents cannot be moved) and the auto-update rebuild, daily kernel reboot check, and mover will not run at the same time.
 
 ### SnapRAID parity
 
