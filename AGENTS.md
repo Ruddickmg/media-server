@@ -59,3 +59,10 @@ Everything that hardlinks or renames media files goes through the `/media` merge
 
 - **Primary group `media`, not supplementary.** A FUSE request header carries only the caller's primary gid, and mergerfs (< 2.42) switches fsuid/fsgid to it for branch-side operations — supplementary groups and capabilities (e.g. CAP_FOWNER) do not cross. With `fs.protected_hardlinks=1`, hardlinking a file you don't own then requires the file to be group-writable by that primary gid. Every media-touching service (sonarr, radarr, lidarr, bazarr, unpackerr, deluge, plex, cross-seed) runs with primary group `media` for this reason.
 - **One `ReadWritePaths` bind per link/rename scope.** Under `ProtectSystem=strict` (or any mount-namespacing option), each `ReadWritePaths` entry becomes a separate bind mount, and `link(2)`/`rename(2)` fail with EXDEV across different bind mounts even on the same filesystem (the kernel compares vfsmounts, not st_dev). List a single common ancestor (e.g. `/media/data`) instead of per-tree entries.
+
+## Mover crash recovery
+
+- A staging dir is journaled (`<stage>/.inflight`) before the first link is installed. Never delete a journaled staging dir, and never delete the journal before target hardlinks/statistics are verified, `sync -f <target>` succeeds, and sources are removed. A journal-free staging dir is an interrupted rsync and is safe to sweep.
+- The pre-pause Deluge resume list lives in `/var/lib/deluge/.media-tier-resume`. It is written and synced before pausing, and removed only after a successful resume. A stale resume file defers the pass instead of being overwritten. Deluge stays paused if journaled move recovery fails.
+- `media-tier --recover-only` runs at boot from `media-tier-recover.service` and at the start of every real pass under the mover lock. Recovery sets the active marker before rolling a group forward so SnapRAID cannot scan mid-recovery.
+- Candidate-level failures must not stop the pass: pause/verification, copy, target-link verification, and SSD removal restore or preserve the group, send Gotify context, and continue with the next candidate. A failed resume stops the pass so cleanup retries immediately.
