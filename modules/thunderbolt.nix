@@ -42,7 +42,10 @@ in
     # are tracked cleanly across bus resets.
     systemd.services.bolt-enroll-caldigit = {
       description = "Enroll CalDigit Connect-10G in boltd";
-      after = [ "bolt.service" "multi-user.target" ];
+      after = [
+        "bolt.service"
+        "multi-user.target"
+      ];
       wants = [ "bolt.service" ];
       wantedBy = [ "multi-user.target" ];
       path = [ pkgs.bolt ];
@@ -64,7 +67,11 @@ in
       description = "Auto-recover CalDigit AQC113 NIC after fatal PCIe AER drop";
       after = [ "network.target" ];
       wantedBy = [ "multi-user.target" ];
-      path = [ pkgs.pciutils pkgs.coreutils pkgs.gawk ];
+      path = [
+        pkgs.pciutils
+        pkgs.coreutils
+        pkgs.gawk
+      ];
       serviceConfig = {
         Type = "simple";
         Restart = "always";
