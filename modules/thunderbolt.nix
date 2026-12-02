@@ -1,6 +1,7 @@
 {
   lib,
   config,
+  pkgs,
   ...
 }:
 let
@@ -12,7 +13,7 @@ in
     enable = mkOption {
       type = types.bool;
       default = false;
-      description = "Enable Thunderbolt tooling and automatic device authorization.";
+      description = "Enable Thunderbolt tooling, automatic device authorization, and CalDigit recovery.";
     };
   };
 
@@ -36,6 +37,69 @@ in
       ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x1d6a", ATTR{device}=="0x04c0", ATTR{power/control}="on", ATTR{d3cold_allowed}="0"
       ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x8086", ATTR{device}=="0x15da", ATTR{power/control}="on", ATTR{d3cold_allowed}="0"
     '';
+
+    # Persist enrollment of the CalDigit Connect-10G in boltd so reconnects
+    # are tracked cleanly across bus resets.
+    systemd.services.bolt-enroll-caldigit = {
+      description = "Enroll CalDigit Connect-10G in boltd";
+      after = [
+        "bolt.service"
+        "multi-user.target"
+      ];
+      wants = [ "bolt.service" ];
+      wantedBy = [ "multi-user.target" ];
+      path = [ pkgs.bolt ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      script = ''
+        UUID="cd010000-0090-8708-2371-468e5853c802"
+        if boltctl info "$UUID" >/dev/null 2>&1; then
+          boltctl enroll --policy=auto "$UUID" || true
+        fi
+      '';
+    };
+
+    # Watch enp4s0 and force a PCIe device remove + bus rescan if the AQC113 NIC
+    # drops off the Thunderbolt PCIe tunnel after an uncorrectable AER error.
+    systemd.services.atlantic-pcie-recover = {
+      description = "Auto-recover CalDigit AQC113 NIC after fatal PCIe AER drop";
+      after = [ "network.target" ];
+      wantedBy = [ "multi-user.target" ];
+      path = [
+        pkgs.pciutils
+        pkgs.coreutils
+        pkgs.gawk
+      ];
+      serviceConfig = {
+        Type = "simple";
+        Restart = "always";
+        RestartSec = "10s";
+      };
+      script = ''
+        # Give the Thunderbolt NIC time to enumerate on initial cold boot
+        sleep 30
+
+        while true; do
+          sleep 15
+          if [ ! -e /sys/class/net/enp4s0 ] || [ "$(cat /sys/class/net/enp4s0/carrier 2>/dev/null)" = "0" ]; then
+            # Wait 5s and re-check to avoid triggering on a brief router/switch port flap
+            sleep 5
+            if [ ! -e /sys/class/net/enp4s0 ] || [ "$(cat /sys/class/net/enp4s0/carrier 2>/dev/null)" = "0" ]; then
+              echo "enp4s0 link lost; resetting AQC113 PCIe device..."
+              DEV=$(lspci -D -d 1d6a:04c0 | awk '{print $1}' | head -n1)
+              if [ -n "$DEV" ] && [ -e "/sys/bus/pci/devices/$DEV/remove" ]; then
+                echo 1 > "/sys/bus/pci/devices/$DEV/remove"
+                sleep 2
+              fi
+              echo 1 > /sys/bus/pci/rescan
+              sleep 15
+            fi
+          fi
+        done
+      '';
+    };
 
     # Thunderbolt DMA is only safe when the IOMMU is actually translating; on
     # 11th/12th-gen Intel hosts it is often left off by firmware.
