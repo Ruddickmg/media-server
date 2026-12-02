@@ -112,7 +112,7 @@ in
     };
     maxActiveDownloads = mkOption {
       type = types.int;
-      default = 15;
+      default = 25;
       description = ''
         Maximum simultaneous active downloads (Deluge max_active_downloading).
         -1 means unlimited, but keep this bounded to leave CPU, RAM, and disk
