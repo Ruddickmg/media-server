@@ -59,6 +59,10 @@ Prefer declarative NixOS options over scripts whenever possible. Use `networking
 - TCP sysctls (`tcp_congestion_control`, `tcp_rmem`, `tcp_wmem`, `tcp_mtu_probing`) are per-netns. A `boot.kernel.sysctl` value reaches a namespace only if the namespace is created after `systemd-sysctl` runs, and `tcp_mtu_probing` is never inherited. Confined services must be tuned inside `create-netns-<ns>`.
 - WireGuard keeps the kernel default MTU of 1420 (1500 − 80). Do not lower it without a measured path MTU; every 20 bytes costs ~1.4% goodput.
 
+## Thunderbolt 10GbE stability
+
+- The CalDigit Connect-10G is an Aquantia AQC113 (`1d6a:04c0`) behind an Intel Thunderbolt PCIe switch (`8086:15da`). Low-power transitions can cause `BadDLLP` AER spam, link loss, or a wedged `atlantic` driver. Keep `pcie_aspm.policy=performance`, `pcie_port_pm=off`, `thunderbolt.clx=0`, and the PCI udev runtime-PM rules in `modules/thunderbolt.nix`. Do not replace this with `pci=noaer` (hides errors) or `pcie_aspm=off` (leaves firmware ASPM state and gives up native PCIe/AER control).
+
 ## /media union hardlink invariants
 
 Everything that hardlinks or renames media files goes through the `/media` mergerfs union (never the raw `/mnt/ssd` / `/mnt/hdd*` branch mounts — those are two different filesystem views and `link(2)` between them is EXDEV). mergerfs places the link on the source file's branch itself. Two rules keep this working:
