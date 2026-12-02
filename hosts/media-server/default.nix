@@ -100,13 +100,11 @@ in
     vpn.privateKeyFile = "/etc/nixos/secrets/vpn-key";
     vpn.address = [
       "10.2.0.2/32"
-      "2a07:b944::2:2/128"
     ]; # from [Interface] Address
-    vpn.peerPublicKey = "E7Z4Q99+CTZSOKlLwHHSOV1U8vMhqqCpVRTeGBQIu2s="; # from [Peer] PublicKey
-    vpn.endpoint = "37.120.137.194:51820"; # from [Peer] Endpoint
+    vpn.peerPublicKey = "99LCwYBvp0LpTKIhh5DTFy4ac0t83jXIcCTvNqQepCc="; # from [Peer] PublicKey
+    vpn.endpoint = "79.127.185.165:51820"; # from [Peer] Endpoint
     vpn.dns = [
       "10.2.0.1"
-      "2a07:b944::2:1"
     ]; # from [Interface] DNS
 
     sonarr.enable = true;
