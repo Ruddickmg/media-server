@@ -73,6 +73,11 @@ in
         parityDisks
         parityFiles
         ;
+      tiering = {
+        criticalPercent = 88;
+        lowPercent = 75;
+        checkIntervalMinutes = 5;
+      };
       # Keep SnapRAID off until a parity disk is installed. The array is already
       # described in storage.nix, so enabling it later is a one-line change.
       # TODO: set to true once a parity disk is added to storage-paths.nix.
