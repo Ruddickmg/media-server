@@ -41,6 +41,15 @@ let
         hashing_threads = 4;
         piece_extent_affinity = true;
         max_queued_disk_bytes = 268435456;
+        # Per-peer send queue. libtorrent's 500 KiB default is only a few
+        # milliseconds of buffering at gigabit rates, too shallow to keep the
+        # disk read pipeline ahead of a fast peer. Scales with the number of
+        # uploading peers, so keep it to a few MiB rather than unbounded.
+        send_buffer_watermark = 2097152;
+        send_buffer_low_watermark = 262144;
+        # Outbound connections over TCP only, so kernel BBR and window
+        # autotuning apply. Inbound uTP stays enabled for peers that use it.
+        enable_outgoing_utp = false;
       };
     }
   );

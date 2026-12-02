@@ -50,8 +50,14 @@ Prefer declarative NixOS options over scripts whenever possible. Use `networking
 ## Deluge tuning
 
 - `services.deluge.config` is the source of truth for keys Deluge exposes; ltConfig applies afterward and must not duplicate them.
-- Do not reintroduce peer/slot-scaled ltConfig buffers, request queues, or socket buffer sizes; they caused multi-gigabyte RSS on this host. Keep ltConfig bounded to SSD-specific overrides.
+- ltConfig's per-peer buffers scale with connection count. Size them for the peers actually connected (a few MiB each), never alongside a raised `max_connections_global`; the old 1 MiB socket buffers + 3 MiB watermarks + 8000-connection preset is the combination that produced multi-gigabyte RSS.
+- Never set `recv_socket_buffer_size`/`send_socket_buffer_size`: they lock `SO_RCVBUF`/`SO_SNDBUF` and disable kernel TCP autotuning, capping each connection instead of raising it. Enlarge `net.ipv4.tcp_rmem`/`tcp_wmem` instead.
 - Deluge's Blocklist plugin has an upstream import bug; seed `blocklist.conf` once via tmpfiles `f` and never clobber it in `preStart`.
+
+## VPN namespace networking
+
+- TCP sysctls (`tcp_congestion_control`, `tcp_rmem`, `tcp_wmem`, `tcp_mtu_probing`) are per-netns. A `boot.kernel.sysctl` value reaches a namespace only if the namespace is created after `systemd-sysctl` runs, and `tcp_mtu_probing` is never inherited. Confined services must be tuned inside `create-netns-<ns>`.
+- WireGuard keeps the kernel default MTU of 1420 (1500 − 80). Do not lower it without a measured path MTU; every 20 bytes costs ~1.4% goodput.
 
 ## /media union hardlink invariants
 
