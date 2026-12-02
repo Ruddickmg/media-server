@@ -101,6 +101,10 @@ in
       }
     ];
 
+    # Loaded at boot so the per-netns congestion control write below can
+    # succeed. BBR is what the confined services actually use.
+    boot.kernelModules = [ "tcp_bbr" ];
+
     networking.wireguard.interfaces."wg-${ns}" = {
       ips = cfg.address;
       privateKeyFile = cfg.privateKeyFile;
@@ -136,7 +140,10 @@ in
     systemd.services."create-netns-${ns}" = {
       description = "Create network namespace ${ns}";
       wantedBy = [ "multi-user.target" ];
-      path = [ pkgs.iproute2 ];
+      path = [
+        pkgs.iproute2
+        pkgs.procps
+      ];
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
@@ -160,6 +167,14 @@ in
       script = ''
                 ip netns add ${ns} 2>/dev/null || true
                 ip netns exec ${ns} ip link set lo up
+
+                # TCP sysctls are per-netns. A new namespace only inherits them
+                # from the init namespace at creation, so set them explicitly
+                # here for the confined services.
+                ip netns exec ${ns} sysctl -q -w \
+                  net.ipv4.tcp_congestion_control=bbr \
+                  net.ipv4.tcp_rmem="4096 131072 33554432" \
+                  net.ipv4.tcp_wmem="4096 65536 33554432"
 
                 # Write DNS configuration for confined services.
                 # Use the configured DNS servers if available, otherwise fall
