@@ -41,7 +41,10 @@ let
     serviceConfig = {
       Type = "oneshot";
       Nice = 19;
-      IOSchedulingClass = "idle";
+      # Freeing the SSD for downloads is urgent; keep CPU low but do not let
+      # relocation compete as idle I/O. Realtime would starve the writers.
+      IOSchedulingClass = "best-effort";
+      IOSchedulingPriority = 0;
       UMask = "0002";
       ProtectSystem = "strict";
       ProtectHome = true;
@@ -96,10 +99,15 @@ let
     LOW=${toString tier.lowPercent}
     WINDOWS=${lib.escapeShellArg (lib.concatStringsSep "," tier.windowTimes)}
     MIN_FREE_KIB=${toString minFreeKiB}
-    # Two short checks separated by this delay close most SMB/Deluge open-file
-    # races before a hardlink group is copied to staging.
-    SETTLE_SECONDS=5
+    # Only SMB-backed groups use the quiet window; finished media is static.
+    SETTLE_SECONDS=1
     HDD_MOUNTS=(${lib.escapeShellArgs hddMounts})
+    # One worker per configured data disk. With a single HDD this stays serial;
+    # adding disks scales relocation without splitting a hardlink group.
+    MAX_WORKERS=''${#HDD_MOUNTS[@]}
+    [ "$MAX_WORKERS" -lt 1 ] && MAX_WORKERS=1
+    declare -A RESERVED_KIB=()
+    declare -a ALL_STAGES=() ACTIVE_PIDS=()
     GOTIFY_TOKEN_FILE=${lib.escapeShellArg gotifyTokenFile}
     SNAPRAID_STOPPED_SYNC=0
     SNAPRAID_STOPPED_SCRUB=0
@@ -386,11 +394,19 @@ let
     fi
 
     remove_stage() {
-      [ -n "$STAGE_DIR" ] || return 0
-      if [ -d "$STAGE_DIR" ]; then
-        rm -rf -- "$STAGE_DIR" || log "warning: could not remove staging dir $STAGE_DIR"
+      local dir=''${1:-$STAGE_DIR}
+      [ -n "$dir" ] || return 0
+      if [ -d "$dir" ]; then
+        rm -rf -- "$dir" || log "warning: could not remove staging dir $dir"
       fi
-      STAGE_DIR=""
+      [ "$dir" = "$STAGE_DIR" ] && STAGE_DIR=""
+    }
+
+    create_stage() {
+      local target=$1
+      mkdir -p -- "$target/.rsync-partial" || return 1
+      STAGE_DIR=$(mktemp -d "$target/.rsync-partial/media-tier.XXXXXX") || return 1
+      ALL_STAGES+=("$STAGE_DIR")
     }
 
     # SnapRAID uses this marker as a start condition, so a sync/scrub timer
@@ -398,15 +414,27 @@ let
     # released by the kernel even after SIGKILL, so any marker found after
     # acquiring it is from a dead pass and must not block parity forever.
     cleanup() {
+      local dir pid
+      for pid in "''${ACTIVE_PIDS[@]}"; do
+        kill -TERM "$pid" 2>/dev/null || true
+      done
+      for pid in "''${ACTIVE_PIDS[@]}"; do
+        wait "$pid" 2>/dev/null || true
+      done
+      ACTIVE_PIDS=()
       rm -f "$ACTIVE_FILE"
       # A journal means sources have not all been removed yet. Keep the whole
       # staging dir so the next start can roll the group forward instead of
       # deleting a half-installed copy.
-      if [ -n "$STAGE_DIR" ] && [ -e "$STAGE_DIR/.inflight" ]; then
-        log "leaving in-flight staging for recovery: $STAGE_DIR"
-        STAGE_DIR=""
-      fi
-      remove_stage
+      for dir in "''${ALL_STAGES[@]}"; do
+        if [ -d "$dir" ] && [ -e "$dir/.inflight" ]; then
+          log "leaving in-flight staging for recovery: $dir"
+          continue
+        fi
+        remove_stage "$dir"
+      done
+      ALL_STAGES=()
+      STAGE_DIR=""
       restart_snapraid
     }
     trap cleanup EXIT
@@ -457,7 +485,8 @@ let
         mountpoint -q "$d" || continue
         free=$(df -Pk "$d" 2>/dev/null | awk 'NR==2 {print $4}')
         [ -n "$free" ] || continue
-        [ "$free" -ge $((need_kib + MIN_FREE_KIB)) ] || continue
+        free=$((free - ''${RESERVED_KIB[$d]:-0} - need_kib))
+        [ "$free" -ge "$MIN_FREE_KIB" ] || continue
         if [ "$free" -gt "$best_free" ]; then
           best=$d
           best_free=$free
@@ -531,14 +560,14 @@ let
       return 1
     }
 
-    # Move one inode group. Return 0 to keep scanning, 1 when the pass reached
-    # lowPercent, and 2 when no safe target remains. Both queues share this so
-    # the fallback cannot bypass open-file, hardlink, or placement checks.
-    move_candidate() {
+    # Queue a candidate after discovering its hardlink group live. Finished
+    # media is static; SMB-backed files can still be written and take the
+    # careful two-check path in the worker. Return 1 to stop the pass.
+    queue_candidate() {
       local key=$1 path=$2 class=$3 phase=$4 seen_name=$5
       local -n seen=$seen_name
-      local -a links rel
-      local l skip size_kib target rc=0
+      local -a links=()
+      local l size_kib target smb=0 group_var
 
       [ -n "''${seen[$key]:-}" ] && return 0
       seen[$key]=1
@@ -557,75 +586,96 @@ let
         -samefile "$path" -print0 2>/dev/null | sort -z)
       [ "''${#links[@]}" -gt 0 ] || return 0
 
-      # Samba and other processes may hold either the raw branch path or the
-      # union path; path_active checks both and the pass skips open files.
-      skip=0
       for l in "''${links[@]}"; do
-        if path_active "$l"; then
-          log "skip open: ''${l#"$SSD"/}"
-          skip=1
-          break
-        fi
+        case "$l" in
+          "$SSD/data/nas/"*) smb=1 ;;
+        esac
       done
-      [ "$skip" = 1 ] && return 0
 
-      size_kib=$(du -ck "''${links[@]}" 2>/dev/null | awk 'END {print $1}')
-      [ -n "$size_kib" ] || return 0
+      if [ "$smb" = "1" ]; then
+        refresh_smb_active
+        for l in "''${links[@]}"; do
+          if path_active "$l"; then
+            log "skip open: ''${l#"$SSD"/}"
+            return 0
+          fi
+        done
+      fi
+
+      # Hardlinks share one size. Round up so target reservation is conservative.
+      size_kib=$(stat -c '%s' "''${links[0]}" 2>/dev/null) || return 0
+      size_kib=$(( (size_kib + 1023) / 1024 ))
 
       target=$(pick_target "$size_kib")
       if [ -z "$target" ]; then
         log "no data disk with room for ''${size_kib} KiB; stopping"
-        return 2
+        return 1
       fi
+      RESERVED_KIB[$target]=$(( ''${RESERVED_KIB[$target]:-0} + size_kib ))
 
-      rel=()
-      for l in "''${links[@]}"; do
+      # Keep the group in a real Bash array so filenames containing newlines
+      # survive the trip to a background worker unchanged.
+      GROUP_SEQ=$((GROUP_SEQ + 1))
+      group_var="READY_GROUP_$GROUP_SEQ"
+      declare -ga "$group_var"
+      local -n group_dest=$group_var
+      group_dest=("''${links[@]}")
+
+      READY_KEYS+=("$key")
+      READY_PATHS+=("$path")
+      READY_CLASSES+=("$class")
+      READY_PHASES+=("$phase")
+      READY_GROUPS+=("$group_var")
+      READY_SIZES+=("$size_kib")
+      READY_TARGETS+=("$target")
+      READY_SMB+=("$smb")
+
+      if [ "''${#READY_KEYS[@]}" -ge "$MAX_WORKERS" ]; then
+        dispatch_batch || return 1
+      fi
+      return 0
+    }
+
+    # Copy one already-queued group. A worker gets a private staging dir and
+    # its own journal; the parent owns the lock and active marker for the whole
+    # batch. All durability checks stay on this side of source removal.
+    move_candidate_body() {
+      local target=$1 stage=$2 class=$3 phase=$4 smb=$5 group_var=$6 size_kib=$7
+      local -n group_links=$group_var
+      local -a rel=() stat_before=() installed_rels=() rescan=()
+      local i l r installed used stat_after source_stat stage_stat target_stat
+      local first_inode stage_inode target_inode rollback_failed=0 mismatch=0
+
+      for l in "''${group_links[@]}"; do
         rel+=("''${l#"$SSD"/}")
       done
 
-      # A failed candidate is restored or preserved, reported, and skipped;
-      # the pass continues with the next candidate.
-      move_candidate_body "$target" "$size_kib" "$class" "$phase" links rel
-      rc=$?
-      if [ "$rc" = "2" ]; then
-        notify_move_failure "copy, link verification, or SSD removal failed" "''${rel[0]}"
-        return 0
+      # SMB files can still be written. Two checks separated by a short quiet
+      # window close the close/reopen race; static media paths skip both.
+      if [ "$smb" = "1" ]; then
+        refresh_smb_active
+        for l in "''${group_links[@]}"; do
+          stat_before+=("$(stat -c '%s %Y' "$l" 2>/dev/null)")
+        done
+        sleep "$SETTLE_SECONDS"
+        refresh_smb_active
+        for i in "''${!group_links[@]}"; do
+          l="''${group_links[$i]}"
+          if path_active "$l"; then
+            log "skip recently active: ''${l#"$SSD"/}"
+            return 0
+          fi
+          stat_after=$(stat -c '%s %Y' "$l" 2>/dev/null)
+          if [ "$stat_after" != "''${stat_before[$i]}" ]; then
+            log "skip changed during quiesce: ''${l#"$SSD"/}"
+            return 0
+          fi
+        done
       fi
-      return "$rc"
-    }
 
-    # Copy one already-selected group after its open-file and stability checks.
-    move_candidate_body() {
-      local target=$1 size_kib=$2 class=$3 phase=$4
-      local -n group_links=$5 group_rel=$6
-      local -a stat_before=() installed_rels=()
-      local i l r installed used stat_after source_stat stage_stat target_stat
-      local first_inode stage_inode target_inode rollback_failed=0
-
-      # Quiesce: refresh Samba state, require a short quiet interval, then make
-      # sure every link is still closed and unchanged immediately before rsync.
-      refresh_smb_active
-      for l in "''${group_links[@]}"; do
-        stat_before+=("$(stat -c '%s %Y' "$l" 2>/dev/null)")
-      done
-      sleep "$SETTLE_SECONDS"
-      refresh_smb_active
-      for i in "''${!group_links[@]}"; do
-        l="''${group_links[$i]}"
-        if path_active "$l"; then
-          log "skip recently active: ''${l#"$SSD"/}"
-          return 0
-        fi
-        stat_after=$(stat -c '%s %Y' "$l" 2>/dev/null)
-        if [ "$stat_after" != "''${stat_before[$i]}" ]; then
-          log "skip changed during quiesce: ''${l#"$SSD"/}"
-          return 0
-        fi
-      done
-
-      log "moving ''${phase}/''${class}: ''${#group_links[@]} link(s), ''${size_kib} KiB -> $target: ''${group_rel[0]}"
+      log "moving ''${phase}/''${class}: ''${#group_links[@]} link(s), ''${size_kib} KiB -> $target: ''${rel[0]}"
       if [ "$DRY_RUN" = "1" ]; then
-        printf '  %s\n' "''${group_rel[@]}" >&2
+        printf '  %s\n' "''${rel[@]}" >&2
         projected_used_kib=$((projected_used_kib - size_kib))
         [ "$projected_used_kib" -ge 0 ] || projected_used_kib=0
         projected_pct=$((projected_used_kib * 100 / ssd_size_kib))
@@ -636,59 +686,74 @@ let
         return 0
       fi
 
+      STAGE_DIR=$stage
+
       # Copy the whole inode group to a staging directory on the destination
       # disk first. Sources are removed only after every staged link has been
       # installed on the HDD, so an interrupted copy cannot split hardlinks.
-      mkdir -p -- "$target/.rsync-partial" || {
-        log "cannot create staging parent on $target; stopping"
-        return 2
-      }
-      STAGE_DIR=$(mktemp -d "$target/.rsync-partial/media-tier.XXXXXX") || {
-        log "cannot create staging dir on $target; stopping"
-        return 2
-      }
-
       if ! (cd "$SSD" && rsync -axHAXWES --preallocate --relative \
-            "''${group_rel[@]}" "$STAGE_DIR/"); then
+            "''${rel[@]}" "$STAGE_DIR/"); then
         log "staged copy failed; sources left in place"
-        remove_stage
+        remove_stage "$STAGE_DIR"
         return 2
       fi
 
-      first_inode=$(stat -c '%D:%i' "$STAGE_DIR/''${group_rel[0]}" 2>/dev/null)
+      first_inode=$(stat -c '%D:%i' "$STAGE_DIR/''${rel[0]}" 2>/dev/null)
       if [ -z "$first_inode" ]; then
         log "staged copy is missing its first link; sources left in place"
-        remove_stage
+        remove_stage "$STAGE_DIR"
         return 2
       fi
-      for r in "''${group_rel[@]}"; do
+      for r in "''${rel[@]}"; do
         stage_inode=$(stat -c '%D:%i' "$STAGE_DIR/$r" 2>/dev/null)
         if [ "$stage_inode" != "$first_inode" ]; then
           log "staged copy did not preserve hardlinks; sources left in place: $r"
-          remove_stage
+          remove_stage "$STAGE_DIR"
           return 2
         fi
         if [ -e "$target/$r" ] || [ -L "$target/$r" ]; then
           log "target already exists; sources left in place: $r"
-          remove_stage
+          remove_stage "$STAGE_DIR"
           return 0
         fi
       done
 
-      for r in "''${group_rel[@]}"; do
+      for r in "''${rel[@]}"; do
         source_stat=$(stat -c '%s %Y' "$SSD/$r" 2>/dev/null)
         stage_stat=$(stat -c '%s %Y' "$STAGE_DIR/$r" 2>/dev/null)
         if [ -z "$source_stat" ] || [ "$stage_stat" != "$source_stat" ]; then
           log "staged copy differs from source; sources left in place: $r"
-          remove_stage
+          remove_stage "$STAGE_DIR"
           return 2
         fi
       done
 
-      for r in "''${group_rel[@]}"; do
+      # Re-discover the group after the copy but before any journal or install.
+      # A hardlink created while rsync ran must be moved on a later pass, not
+      # left behind by removing only the links we knew about.
+      mapfile -d "" -t rescan < <(find "$SSD/data" -xdev \
+        -path "$SSD/data/torrents/incomplete" -prune -o \
+        -samefile "''${group_links[0]}" -print0 2>/dev/null | sort -z)
+      if [ "''${#rescan[@]}" -ne "''${#group_links[@]}" ]; then
+        mismatch=1
+      else
+        for i in "''${!group_links[@]}"; do
+          if [ "''${rescan[$i]}" != "''${group_links[$i]}" ]; then
+            mismatch=1
+            break
+          fi
+        done
+      fi
+      if [ "$mismatch" = "1" ]; then
+        log "hardlink group changed during copy; sources left in place: ''${rel[0]}"
+        remove_stage "$STAGE_DIR"
+        return 2
+      fi
+
+      for r in "''${rel[@]}"; do
         if ! mkdir -p -- "$(dirname -- "$target/$r")"; then
           log "cannot create target directory; sources left in place: $r"
-          remove_stage
+          remove_stage "$STAGE_DIR"
           return 2
         fi
       done
@@ -696,13 +761,13 @@ let
       # From here on the staging dir is journaled. If this pass dies, the next
       # start rolls the group forward instead of deleting a half-installed copy
       # or letting the target-exists check skip the remaining sources forever.
-      if ! write_inflight_journal "$target" "$STAGE_DIR" group_rel group_links; then
+      if ! write_inflight_journal "$target" "$STAGE_DIR" rel group_links; then
         log "cannot persist in-flight journal; sources left in place"
-        remove_stage
+        remove_stage "$STAGE_DIR"
         return 2
       fi
 
-      for r in "''${group_rel[@]}"; do
+      for r in "''${rel[@]}"; do
         if mv -n -- "$STAGE_DIR/$r" "$target/$r" \
            && [ ! -e "$STAGE_DIR/$r" ] && [ ! -L "$STAGE_DIR/$r" ]; then
           installed_rels+=("$r")
@@ -722,12 +787,12 @@ let
 
       # Verify the installed HDD paths before any source is removed: every link
       # must exist and still be the same inode group it was in staging.
-      first_inode=$(stat -c '%D:%i' "$target/''${group_rel[0]}" 2>/dev/null)
+      first_inode=$(stat -c '%D:%i' "$target/''${rel[0]}" 2>/dev/null)
       if [ -z "$first_inode" ]; then
         log "installed copy is missing its first link; sources and journal kept for recovery"
         return 2
       fi
-      for r in "''${group_rel[@]}"; do
+      for r in "''${rel[@]}"; do
         target_inode=$(stat -c '%D:%i' "$target/$r" 2>/dev/null)
         if [ "$target_inode" != "$first_inode" ]; then
           log "installed copy does not preserve hardlinks; sources and journal kept for recovery: $r"
@@ -759,13 +824,103 @@ let
         fi
       done
 
-      remove_stage
+      remove_stage "$STAGE_DIR"
       prune_media_empty
       used=$(usage_pct "$SSD")
       if [ -n "$used" ] && [ "$used" -lt "$LOW" ]; then
         log "SSD at ''${used}%; below stop threshold ''${LOW}%"
         return 1
       fi
+      return 0
+    }
+
+    move_group_worker() {
+      # Do not run the parent's cleanup trap when a background worker exits.
+      trap - EXIT TERM INT
+      move_candidate_body "$@"
+    }
+
+    release_reservation() {
+      local target=$1 size_kib=$2 left
+      left=$(( ''${RESERVED_KIB[$target]:-0} - size_kib ))
+      [ "$left" -lt 0 ] && left=0
+      RESERVED_KIB[$target]=$left
+    }
+
+    dispatch_batch() {
+      local n="''${#READY_KEYS[@]}" i rc stop=0
+      local -a pids=() stages=() paths=() targets=() sizes=() groups=()
+      [ "$n" -eq 0 ] && return 0
+      paths=("''${READY_PATHS[@]}")
+      targets=("''${READY_TARGETS[@]}")
+      sizes=("''${READY_SIZES[@]}")
+      groups=("''${READY_GROUPS[@]}")
+
+      # Dry runs stay in the parent so projected usage remains accurate.
+      if [ "$DRY_RUN" = "1" ]; then
+        for ((i = 0; i < n; i++)); do
+          move_candidate_body "''${targets[$i]}" "" \
+            "''${READY_CLASSES[$i]}" "''${READY_PHASES[$i]}" \
+            "''${READY_SMB[$i]}" "''${groups[$i]}" "''${sizes[$i]}"
+          rc=$?
+          release_reservation "''${targets[$i]}" "''${sizes[$i]}"
+          [ "$rc" = "1" ] && stop=1
+        done
+        unset "''${groups[@]}"
+        READY_KEYS=() READY_PATHS=() READY_CLASSES=() READY_PHASES=()
+        READY_GROUPS=() READY_SIZES=() READY_TARGETS=() READY_SMB=()
+        [ "$stop" = "1" ] && return 1
+        return 0
+      fi
+
+      # Create all staging dirs before launching workers so cleanup knows about
+      # every possible journal and no half-launched batch is left behind.
+      for ((i = 0; i < n; i++)); do
+        if ! create_stage "''${targets[$i]}"; then
+          log "cannot create staging dir on ''${targets[$i]}; stopping"
+          local j
+          for ((j = 0; j < i; j++)); do
+            remove_stage "''${stages[$j]}"
+          done
+          for ((j = 0; j < n; j++)); do
+            release_reservation "''${targets[$j]}" "''${sizes[$j]}"
+          done
+          unset "''${groups[@]}"
+          READY_KEYS=() READY_PATHS=() READY_CLASSES=() READY_PHASES=()
+          READY_GROUPS=() READY_SIZES=() READY_TARGETS=() READY_SMB=()
+          return 1
+        fi
+        stages[$i]=$STAGE_DIR
+      done
+
+      ACTIVE_PIDS=()
+      for ((i = 0; i < n; i++)); do
+        move_group_worker "''${targets[$i]}" "''${stages[$i]}" \
+          "''${READY_CLASSES[$i]}" "''${READY_PHASES[$i]}" \
+          "''${READY_SMB[$i]}" "''${groups[$i]}" "''${sizes[$i]}" &
+        pids[$i]=$!
+        ACTIVE_PIDS+=("''${pids[$i]}")
+      done
+      READY_KEYS=() READY_PATHS=() READY_CLASSES=() READY_PHASES=()
+      READY_GROUPS=() READY_SIZES=() READY_TARGETS=() READY_SMB=()
+
+      for ((i = 0; i < n; i++)); do
+        if wait "''${pids[$i]}"; then
+          rc=0
+        else
+          rc=$?
+        fi
+        release_reservation "''${targets[$i]}" "''${sizes[$i]}"
+        case "$rc" in
+          0) ;;
+          1) stop=1 ;;
+          2) notify_move_failure "copy, link verification, or SSD removal failed" "''${paths[$i]#"$SSD"/}" ;;
+          *) log "warning: mover worker exited with status $rc"; stop=1 ;;
+        esac
+      done
+      unset "''${groups[@]}"
+      ACTIVE_PIDS=()
+      [ "$stop" = "1" ] && return 1
       return 0
     }
 
@@ -825,6 +980,9 @@ let
 
     declare -A SEEN_PRIMARY=() SEEN_FALLBACK=() FALLBACK_COLLECTED=()
     fallback_entries=()
+    declare -a READY_KEYS=() READY_PATHS=() READY_CLASSES=() READY_PHASES=()
+    declare -a READY_GROUPS=() READY_SIZES=() READY_TARGETS=() READY_SMB=()
+    GROUP_SEQ=0
     STOPPED=0
 
     while IFS= read -r -d "" entry; do
@@ -855,15 +1013,18 @@ let
         class=accessed
       fi
 
-      move_candidate "$key" "$path" "$class" primary SEEN_PRIMARY
-      case $? in
-        0) ;;
-        *) STOPPED=1; break ;;
-      esac
+      queue_candidate "$key" "$path" "$class" primary SEEN_PRIMARY || {
+        STOPPED=1
+        break
+      }
     done < <(find "$SSD/data/nas" "$SSD/data/library" "$SSD/data/torrents/complete" \
                "$SSD/data/torrents/xseeds" -xdev -type f \
                -printf '%A@\t%T@\t%D:%i\t%p\0' 2>/dev/null \
              | sort -z -t $'\t' -k1,1n -k3,3 2> >(sort_stderr_filter))
+
+    if [ "$STOPPED" = "0" ]; then
+      dispatch_batch || STOPPED=1
+    fi
 
     used_now=$(current_pct)
     if [ "$STOPPED" = "0" ] && [ "''${#fallback_entries[@]}" -gt 0 ] \
@@ -877,13 +1038,15 @@ let
         key=''${rest%%$'\t'*}
         path=''${rest#*$'\t'}
         [ -f "$path" ] || continue
-        move_candidate "$key" "$path" never fallback SEEN_FALLBACK
-        case $? in
-          0) ;;
-          *) STOPPED=1; break ;;
-        esac
+        queue_candidate "$key" "$path" never fallback SEEN_FALLBACK || {
+          STOPPED=1
+          break
+        }
       done < <(printf '%s\0' "''${fallback_entries[@]}" \
                | sort -z -t $'\t' -k2,2n 2> >(sort_stderr_filter))
+      if [ "$STOPPED" = "0" ]; then
+        dispatch_batch || STOPPED=1
+      fi
     elif [ "''${#fallback_entries[@]}" -gt 0 ] && [ "$STOPPED" = "0" ]; then
       log "left ''${#fallback_entries[@]} grace-protected file(s) untouched"
     fi

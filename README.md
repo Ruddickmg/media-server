@@ -156,7 +156,7 @@ Add each additional data disk to `hddDisks`; both mergerfs pools pick it up auto
 
 ### SSD-to-HDD mover
 
-The mover checks every 15 minutes to see how much space there is on the SSD. If usage has gone above 85% it will stare a move at 3am, if usage has crossed 90% it will immediately move data onto the HDD drives until the SSD is below 60%.
+The mover checks every 5 minutes to see how much space there is on the SSD. If usage has gone above 85% it will start a move at 3am; if usage has crossed 88% it will immediately move data onto the HDD drives until the SSD is below 75%.
 
 To change the thresholds or schedule, set them in your host config:
 
@@ -166,10 +166,10 @@ media-server.storage.ssdReserveGiB = 50; # keep this much SSD free for new write
 media-server.storage.tiering = {
   enable = true;
   highPercent = 85;            # start a pass at or above this SSD usage
-  criticalPercent = 90;        # run immediately at or above this SSD usage
-  lowPercent = 50;             # keep moving until the SSD is below this usage
+  criticalPercent = 88;        # run immediately at or above this SSD usage
+  lowPercent = 75;             # keep moving until the SSD is below this usage
   minFreeGiB = 150;            # never fill an HDD past this reserve
-  checkIntervalMinutes = 15;   # how often to check for bursts
+  checkIntervalMinutes = 5;    # how often to check for bursts
   neverAccessedGraceDays = 14; # grace period for files never read since written
   windowTimes = [ "03:00" ];   # additional full-pass OnCalendar times
 };
@@ -189,7 +189,7 @@ sudo systemctl start media-tier
 journalctl -u media-tier -f
 ```
 
-The mover ignores torrents int the `/media/data/torrents/incomplete` directory (incomplete torrents cannot be moved) and the auto-update rebuild, daily kernel reboot check, and mover will not run at the same time.
+The mover ignores torrents in the `/media/data/torrents/incomplete` directory (incomplete torrents cannot be moved) and the auto-update rebuild, daily kernel reboot check, and mover will not run at the same time.
 
 ### SnapRAID parity
 
