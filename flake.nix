@@ -58,6 +58,10 @@
             pkgs.fzf
             pkgs.util-linux # Provides 'lsblk' for the mount plugin
             pkgs.udisks2 # Provides 'udisksctl' for the mount plugin
+            # Read-only hardware diagnostics for on-server debugging.
+            pkgs.iproute2
+            pkgs.pciutils
+            pkgs.ethtool
           ];
           programs.btop = {
             enable = true;
@@ -65,6 +69,33 @@
               color_theme = "gruvbox_material_dark";
               theme_background = false;
             };
+          };
+          # Same read-only git policy as the workstation: a debugging session
+          # can inspect the flake but cannot change it. Everything else still
+          # asks for approval before running.
+          programs.opencode = {
+            enable = true;
+            package = pkgs-unstable.opencode;
+            settings = {
+              autoshare = false;
+              autoupdate = true;
+              permission.bash = {
+                "git *" = "deny";
+                "git status*" = "allow";
+                "git log*" = "allow";
+                "git diff*" = "allow";
+                "git show*" = "allow";
+                "git branch -v*" = "allow";
+                "git branch --list*" = "allow";
+                "git remote -v*" = "allow";
+                "git remote --verbose*" = "allow";
+                "git ls-files*" = "allow";
+                "git rev-parse*" = "allow";
+                "git describe*" = "allow";
+                "git tag -l*" = "allow";
+              };
+            };
+            tui.theme = "system";
           };
           programs.yazi = {
             enable = true;
