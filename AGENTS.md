@@ -62,6 +62,9 @@ Prefer declarative NixOS options over scripts whenever possible. Use `networking
 ## Thunderbolt 10GbE stability
 
 - The CalDigit Connect-10G is an Aquantia AQC113 (`1d6a:04c0`) behind an Intel Thunderbolt PCIe switch (`8086:15da`). Low-power transitions can cause `BadDLLP` AER spam, link loss, or a wedged `atlantic` driver. Keep `pcie_aspm.policy=performance`, `pcie_port_pm=off`, `thunderbolt.clx=0`, and the PCI udev runtime-PM rules in `modules/thunderbolt.nix`. Do not replace this with `pci=noaer` (hides errors) or `pcie_aspm=off` (leaves firmware ASPM state and gives up native PCIe/AER control).
+- `atlantic` has no `error_detected` callback, so a fatal AER is not recoverable in-kernel and the watchdog must not be simplified to a plain carrier poll. Recovery is a ladder: open the netdev, then reset the endpoint, then deauthorize/reauthorize the Thunderbolt device (the software equivalent of a replug). An endpoint-only remove/rescan cannot clear a wedged Thunderbolt downstream port, and a rescan creates the netdev administratively down — `carrier` is `0` for any admin-down interface, so never treat admin-down as link loss.
+- Opening the AQC113 allocates order-6 (256 KiB) rings. `vm.min_free_kbytes` is raised so that allocation survives a fragmented heap after a fault, and recovery compacts before retrying. Do not lower it without reproducing a successful re-enable under memory pressure.
+- Recovery notifications go to the local Gotify instance, which queues them while the uplink is down. Do not point them at an external endpoint that fails with the link.
 
 ## /media union hardlink invariants
 
