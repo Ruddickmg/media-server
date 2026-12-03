@@ -14,6 +14,7 @@ in
     ../../modules/gotify.nix
     ../../modules/headless-server.nix
     ../../modules/thunderbolt.nix
+    ../../modules/fallback-wifi.nix
     ../../modules/auto-update.nix
     ../../modules/auto-reboot.nix
     ../../modules/vpn-confinement.nix

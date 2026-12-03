@@ -95,6 +95,7 @@ The system expects the flake at `/etc/nixos` and reads a few files from fixed lo
 | `/etc/nixos/secrets/bazarr/opensubtitlescom-username` | OpenSubtitles.com username | You create it on the server ([Bazarr — subtitle providers](#bazarr--subtitle-providers)); gitignored |
 | `/etc/nixos/secrets/bazarr/opensubtitlescom-password` | OpenSubtitles.com password | You create it on the server ([Bazarr — subtitle providers](#bazarr--subtitle-providers)); gitignored |
 | `/etc/nixos/secrets/bazarr/subdl-api-key` | SubDL API key | You create it on the server ([Bazarr — subtitle providers](#bazarr--subtitle-providers)); gitignored |
+| `/etc/nixos/secrets/wireless.conf` | Wi-Fi PSK for the optional fallback uplink | You create it only if you enable [Wi-Fi fallback](#wi-fi-fallback-uplink); gitignored |
 
 The clone must leave the repo at `/etc/nixos` and tracking `origin/main`: the auto-update service pulls that branch on the server, so changes made on your workstation are pushed and then applied automatically.
 
@@ -574,6 +575,30 @@ media-server = {
   deluge.vpnConfinement = true;
 };
 ```
+
+### Wi-Fi fallback uplink
+
+The 10GbE link runs over Thunderbolt and can drop after a fatal AER. A Wi-Fi uplink keeps the server reachable (and lets Gotify deliver its queued notifications) while the link is down. It stays at a higher route metric than the wired NIC, so it is only used when the wired link has no route.
+
+Requires a Wi-Fi card or USB adapter supported by the kernel.
+
+1. Create the PSK file on the server:
+
+   ```bash
+   install -m 600 /dev/null /etc/nixos/secrets/wireless.conf
+   echo 'psk_fallback=your-wifi-passphrase' > /etc/nixos/secrets/wireless.conf
+   ```
+
+2. Enable it in `hosts/media-server/default.nix`:
+
+   ```nix
+   media-server.fallbackWifi = {
+     enable = true;
+     ssid = "YourSSID";
+   };
+   ```
+
+3. Rebuild, then confirm the interface associated. If it is soft-blocked, run `rfkill unblock wifi`.
 
 ## CI binary cache (Cachix, optional)
 
