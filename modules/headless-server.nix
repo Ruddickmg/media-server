@@ -74,6 +74,19 @@ in
     # unless a hash is declared here. Replace CHANGE_ME with `openssl passwd -6`.
     users.users.root.hashedPassword = "$6$l23IgwTooT7aGSGk$NJQ6lAHU1knD36IofTzFzVEHjFXdrdqr49ku3IyFioQ8XEAhFnk/nkwQ.CWLENAOtZc2b3oRxm8etUJ7e0vF31";
     users.users.root.openssh.authorizedKeys.keys = cfg.authorizedKeys;
+    # Root's Home Manager profile provides the admin-only terminal tools.
+    users.users.root.shell = pkgs.zsh;
+
+    # `su` without `-` keeps the caller's PATH and Home Manager's session-vars
+    # guard, so add root's profile from the zshenv hook that zsh always reads.
+    environment.etc."zshenv.local".text = ''
+      if (( UID == 0 )); then
+        case ":$PATH:" in
+          *:/etc/profiles/per-user/root/bin:*) ;;
+          *) export PATH="/etc/profiles/per-user/root/bin:$PATH" ;;
+        esac
+      fi
+    '';
 
     users.users.media-server = {
       isNormalUser = true;
@@ -89,14 +102,6 @@ in
     users.groups.media-server = {
       gid = 992;
     };
-
-    system.userActivationScripts.mediaServerZshrc = ''
-      if [ ! -e /home/media-server/.zshrc ]; then
-        touch /home/media-server/.zshrc
-        chown media-server:media-server /home/media-server/.zshrc
-        chmod 0644 /home/media-server/.zshrc
-      fi
-    '';
 
   };
 }

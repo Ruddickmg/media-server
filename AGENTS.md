@@ -47,6 +47,12 @@ DO NOT touch `hosts/media-server/hardware-configuration.nix`. It is generated on
 
 Prefer declarative NixOS options over scripts whenever possible. Use `networking.nftables.tables` instead of shelling out to `nft`, and `boot.kernel.sysctl` instead of writing sysctl config files via `writeText`/`environment.etc`. Prefer `networking.firewall` options over ad-hoc firewall scripting. Reserve scripts (`writeShellScript`, `ExecStartPre/Post`) only for bugs and mitigation that cannot be expressed declaratively (e.g. netavark cleanup workaround).
 
+## Admin tooling and theming
+
+- Interactive admin tools and diagnostics belong only in `home-manager.users.root` (`modules/home/root.nix`). `media-server` gets shell visuals (`starship`) but no exploration/metrics tools. Do not add these to `environment.systemPackages`.
+- `su` without `-` keeps the caller's environment, so root's Home Manager profile is put on `PATH` from `/etc/zshenv.local` in `modules/headless-server.nix` rather than relying on `home.sessionPath`.
+- The shared theme is Stylix with `gruvbox-material-dark-soft`. Keep `stylix.autoEnable = false` and enable only the targets each user actually runs; otherwise headless users pull GUI theme closures.
+
 ## Deluge tuning
 
 - `services.deluge.config` is the source of truth for keys Deluge exposes; ltConfig applies afterward and must not duplicate them.

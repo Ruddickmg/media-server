@@ -16,6 +16,10 @@
       url = "github:nix-community/home-manager/release-26.05";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    stylix = {
+      url = "github:nix-community/stylix/release-26.05";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
@@ -25,6 +29,7 @@
       home-manager,
       disko,
       declarr,
+      stylix,
       ...
     }:
     let
@@ -52,109 +57,12 @@
         useGlobalPkgs = true;
         useUserPackages = true;
         backupFileExtension = "hm-backup";
+        extraSpecialArgs = { inherit pkgs-unstable; };
         users.media-server = {
-          home.stateVersion = "24.05";
-          home.packages = [
-            pkgs.fzf
-            pkgs.util-linux # Provides 'lsblk' for the mount plugin
-            pkgs.udisks2 # Provides 'udisksctl' for the mount plugin
-            # Read-only hardware diagnostics for on-server debugging.
-            pkgs.iproute2
-            pkgs.pciutils
-            pkgs.ethtool
-          ];
-          programs.btop = {
-            enable = true;
-            settings = {
-              color_theme = "gruvbox_material_dark";
-              theme_background = false;
-            };
-          };
-          # Same read-only git policy as the workstation: a debugging session
-          # can inspect the flake but cannot change it. Everything else still
-          # asks for approval before running.
-          programs.opencode = {
-            enable = true;
-            package = pkgs-unstable.opencode;
-            settings = {
-              autoshare = false;
-              autoupdate = true;
-              permission.bash = {
-                "git *" = "deny";
-                "git status*" = "allow";
-                "git log*" = "allow";
-                "git diff*" = "allow";
-                "git show*" = "allow";
-                "git branch -v*" = "allow";
-                "git branch --list*" = "allow";
-                "git remote -v*" = "allow";
-                "git remote --verbose*" = "allow";
-                "git ls-files*" = "allow";
-                "git rev-parse*" = "allow";
-                "git describe*" = "allow";
-                "git tag -l*" = "allow";
-              };
-            };
-            tui.theme = "system";
-          };
-          programs.yazi = {
-            enable = true;
-            shellWrapperName = "yy";
-            plugins = {
-              mount = pkgs.fetchFromGitHub {
-                owner = "PHONE1X";
-                repo = "lsblk-mount.yazi";
-                rev = "73e863ff4f0102e0ef6950f14163f0a4963f1cb4";
-                hash = "sha256-HjIDBe2lG9w+tRalfdYIwOK2kRuVPFDPq37HqEdM7UQ=";
-              };
-            };
-            keymap = {
-              mgr.prepend_keymap = [
-                {
-                  on = "M";
-                  run = "plugin mount";
-                  desc = "Mount partitions";
-                }
-              ];
-            };
-            settings = {
-              mgr = {
-                ratio = [
-                  1
-                  4
-                  3
-                ];
-                sort_by = "natural";
-                sort_sensitive = true;
-                sort_reverse = false;
-                sort_dir_first = true;
-                linemode = "none";
-                show_hidden = true;
-                show_symlink = true;
-              };
-              preview = {
-                image_filter = "lanczos3";
-                image_quality = 90;
-                tab_size = 1;
-                max_width = 1000;
-                max_height = 1000;
-                cache_dir = "";
-                ueberzug_scale = 1;
-                ueberzug_offset = [
-                  0
-                  0
-                  0
-                  0
-                ];
-              };
-
-              tasks = {
-                micro_workers = 5;
-                macro_workers = 10;
-                bizarre_retry = 5;
-              };
-            };
-          };
+          imports = [ ./modules/home/media-server.nix ];
+        };
+        users.root = {
+          imports = [ ./modules/home/root.nix ];
         };
       };
     in
@@ -171,6 +79,7 @@
           disko.nixosModules.disko
           declarr.nixosModules.default
           home-manager.nixosModules.home-manager
+          stylix.nixosModules.stylix
           {
             home-manager = home-manager-config;
           }
@@ -189,6 +98,7 @@
           disko.nixosModules.disko
           declarr.nixosModules.default
           home-manager.nixosModules.home-manager
+          stylix.nixosModules.stylix
           {
             home-manager = home-manager-config;
           }

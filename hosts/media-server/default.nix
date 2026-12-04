@@ -8,6 +8,7 @@ in
   imports = [
     ./hardware-configuration.nix
     ../../modules/common.nix
+    ../../modules/theme.nix
     ../../modules/storage.nix
     ../../modules/media-tier.nix
     ../../modules/nas.nix

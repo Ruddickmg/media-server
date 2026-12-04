@@ -121,39 +121,14 @@ in
 
     services.udisks2.enable = true;
 
+    # Shell behaviour and visual plugins are shared, but the interactive
+    # admin tools live only in root's Home Manager profile.
     programs.zsh = {
       enable = true;
       enableCompletion = true;
       autosuggestions.enable = true;
       syntaxHighlighting.enable = true;
-      shellAliases = {
-        ls = "eza";
-        l = "eza";
-        la = "eza -a";
-        ll = "eza -la";
-        cat = "bat";
-        metrics = "btop";
-      };
     };
-
-    programs.zoxide = {
-      enable = true;
-      enableZshIntegration = true;
-    };
-
-    programs.starship = {
-      enable = true;
-      settings = {
-        add_newline = false;
-        line_break = {
-          disabled = true;
-        };
-      };
-    };
-
-    programs.zsh.interactiveShellInit = ''
-      eval "$(starship init zsh)"
-    '';
 
     environment.systemPackages = with pkgs; [
       unzip
@@ -163,11 +138,6 @@ in
       ripgrep
       jq
       vim
-      zoxide
-      starship
-      eza
-      bat
-      btop
       # From nixpkgs-unstable: stable ships 0.7.0, which predates the
       # remote-host / [hosts] feature (added in 0.8.0) used to attach to
       # sessions on this machine.

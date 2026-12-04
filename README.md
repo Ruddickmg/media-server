@@ -259,6 +259,22 @@ tuios reaches the server over ssh on the tailnet — there is no extra port to o
 
 Running `tuios` directly on the server after `ssh` also works and starts the same per-user daemon; sessions survive an SSH drop and reattach with `tuios attach`. See `tuios --help` and the [tuios docs](https://tuios.dev) for keybindings and hosts.
 
+### Admin terminal tools
+
+Interactive admin tools (`yazi`, `opencode`, `btop`, `bat`, `eza`, `fzf`, `zoxide`) and hardware diagnostics are installed only for `root`. From the `media-server` login, switch to root:
+
+```bash
+su -
+```
+
+On first use, sign `opencode` in to a provider (credentials are stored under `/root`):
+
+```bash
+opencode auth login
+```
+
+The console, prompt, and admin tools use the Gruvbox Material Dark Soft theme. `tuios` stays available to `media-server`.
+
 ### Service access
 
 | Service | Port | Access | Auth |
