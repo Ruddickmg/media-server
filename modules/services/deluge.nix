@@ -30,6 +30,15 @@ let
     whitelisted = [ ];
   };
 
+  # One list feeds both the tmpfiles seed and the preStart merge below.
+  delugeLabels = [
+    "radarr"
+    "tv-sonarr"
+    "lidarr"
+    "cross-seed"
+    "library-deleted"
+  ];
+
   # ltConfig applies after core.conf; do not duplicate core.conf keys here.
   ltconfigPkg = pkgs.callPackage ../../pkgs/deluge-ltconfig { };
 
@@ -265,6 +274,29 @@ in
           mkdir -p "$configDir/plugins"
           cp -f ${ltconfigPkg}/share/deluge/plugins/*.egg "$configDir/plugins/"
           cp ${ltconfigConf} "$configDir/ltconfig.conf"
+
+          # tmpfiles only seeds label.conf when it is absent, so labels added to
+          # the Nix list after the first boot never land. Merge them here; the
+          # plugin keeps its torrent->label mappings in this file, so it must
+          # never be replaced wholesale.
+          labelFile="$configDir/label.conf"
+          if [ -f "$labelFile" ] && ${lib.getExe pkgs.jq} -e . "$labelFile" >/dev/null 2>&1; then
+            labelTmp="$labelFile.tmp"
+            if ${lib.getExe pkgs.jq} \
+                 --argjson add '${builtins.toJSON (lib.genAttrs delugeLabels (_: { }))}' \
+                 '.labels = ((.labels // {}) + $add)' \
+                 "$labelFile" > "$labelTmp"; then
+              # jq reformats, so only replace when the label set actually changed.
+              if cmp -s "$labelTmp" "$labelFile"; then
+                rm -f "$labelTmp"
+              else
+                mv -f "$labelTmp" "$labelFile"
+              fi
+            else
+              rm -f "$labelTmp"
+              echo "warning: could not merge Deluge labels" >&2
+            fi
+          fi
         '';
         # nofail mounts can boot incomplete; wait for all media branches.
         unitConfig.RequiresMountsFor = [
@@ -320,7 +352,8 @@ in
     };
 
     # *arrs only call label.set_torrent at grab time; missing labels fail grabs.
-    # f preserves torrent->label mappings and manual labels.
+    # f preserves torrent->label mappings and manual labels; deluged.preStart
+    # merges in labels added after this file was first created.
     systemd.tmpfiles.settings."90-deluge-labels" = {
       "${config.services.deluge.dataDir}/.config/deluge/label.conf".f = {
         mode = "0644";
@@ -330,14 +363,7 @@ in
           file = 1;
           format = 1;
           torrent_labels = { };
-          labels = {
-            radarr = { };
-            tv-sonarr = { };
-            lidarr = { };
-            cross-seed = { };
-            cleanuparr-unlinked = { };
-            library-deleted = { };
-          };
+          labels = lib.genAttrs delugeLabels (_: { });
         };
       };
     };

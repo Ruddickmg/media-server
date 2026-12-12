@@ -53,6 +53,7 @@ Prefer declarative NixOS options over scripts whenever possible. Use `networking
 - ltConfig's per-peer buffers scale with connection count. Size them for the peers actually connected (a few MiB each), never alongside a raised `max_connections_global`; the old 1 MiB socket buffers + 3 MiB watermarks + 8000-connection preset is the combination that produced multi-gigabyte RSS.
 - Never set `recv_socket_buffer_size`/`send_socket_buffer_size`: they lock `SO_RCVBUF`/`SO_SNDBUF` and disable kernel TCP autotuning, capping each connection instead of raising it. Enlarge `net.ipv4.tcp_rmem`/`tcp_wmem` instead.
 - Deluge's Blocklist plugin has an upstream import bug; seed `blocklist.conf` once via tmpfiles `f` and never clobber it in `preStart`.
+- The Label plugin keeps its torrent-to-label mappings in `label.conf`. tmpfiles `f` only creates the file when absent, so labels added to the Nix list later never reach an existing install; `deluged.preStart` merges the list in place. Keep that merge additive (never replace the file) and add new labels to `delugeLabels` rather than the tmpfiles block. Because it is additive, removing a label from the list only affects fresh installs; delete it manually on existing ones.
 
 ## VPN namespace networking
 

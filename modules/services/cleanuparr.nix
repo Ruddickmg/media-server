@@ -187,22 +187,13 @@ let
     ]
   );
 
+  # The upstream Unlinked cleaner is left in place only so it can be forced off:
+  # it was enabled before library-deletions existed. `library-deleted` is now the
+  # only deletion trigger, and an unconfigured disabled config avoids carrying a
+  # category/label that nothing seeds.
   unlinkedConfigFile = pkgs.writeText "cleanuparr-unlinked-config.json" (
     builtins.toJSON {
-      # Only the explicit library-deletions watcher may trigger cleanup.
       enabled = false;
-      targetCategory = "cleanuparr-unlinked";
-      useTag = false;
-      # Only links in the library count. Links inside the torrent tree (the
-      # source copy and cross-seed's link) must not mask an orphaned download,
-      # so deleting a library file cascades to every torrent-side copy.
-      ignoredRootDirs = [ "/media/data/torrents" ];
-      categories = [
-        "radarr"
-        "tv-sonarr"
-        "lidarr"
-        "cross-seed"
-      ];
     }
   );
 
