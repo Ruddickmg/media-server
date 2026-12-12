@@ -117,37 +117,40 @@ let
       quietHoursEnabled = false;
       quietHoursStart = "23:00:00";
       quietHoursEnd = "07:00:00";
-      instances = map (name: {
-        inherit name;
-        enabled = true;
-        skipTags = [ ];
-        includeTags = [ ];
-        # Stop searching an instance while it already has this many active
-        # downloads, so the cutoff pass cannot keep stacking the queue.
-        activeDownloadLimit = 3;
-        # Queue Cleaner is disabled, so there are no strikes to discount.
-        ignoreStruckDownloads = false;
-        minCycleTimeDays = 7;
-        monitoredOnly = true;
-        # Missing items come from the arr wanted lists; this adds their
-        # cutoff-unmet items. The arr still applies its own upgrade rules, so
-        # profiles with upgrades disabled produce no upgrade candidates.
-        useCutoff = true;
-        # CF-score upgrades need a cutoff format score in every quality
-        # profile plus a score sync job; the quality cutoff covers upgrades.
-        useCustomFormatScore = false;
-        recentGrabWindowHours = 24;
-        sonarrSearchMode = "Auto";
-        radarrReleaseGate = "ReleaseDate";
-        # Rest an item after three searches in a row find nothing instead of
-        # retrying it every cycle; backoff doubles per miss up to 8 cycles.
-        restUnitsEnabled = true;
-        restMaxDays = 30;
-      }) [
-        "Sonarr"
-        "Radarr"
-        "Lidarr"
-      ];
+      instances =
+        map
+          (name: {
+            inherit name;
+            enabled = true;
+            skipTags = [ ];
+            includeTags = [ ];
+            # Stop searching an instance while it already has this many active
+            # downloads, so the cutoff pass cannot keep stacking the queue.
+            activeDownloadLimit = 3;
+            # Queue Cleaner is disabled, so there are no strikes to discount.
+            ignoreStruckDownloads = false;
+            minCycleTimeDays = 7;
+            monitoredOnly = true;
+            # Missing items come from the arr wanted lists; this adds their
+            # cutoff-unmet items. The arr still applies its own upgrade rules, so
+            # profiles with upgrades disabled produce no upgrade candidates.
+            useCutoff = true;
+            # CF-score upgrades need a cutoff format score in every quality
+            # profile plus a score sync job; the quality cutoff covers upgrades.
+            useCustomFormatScore = false;
+            recentGrabWindowHours = 24;
+            sonarrSearchMode = "Auto";
+            radarrReleaseGate = "ReleaseDate";
+            # Rest an item after three searches in a row find nothing instead of
+            # retrying it every cycle; backoff doubles per miss up to 8 cycles.
+            restUnitsEnabled = true;
+            restMaxDays = 30;
+          })
+          [
+            "Sonarr"
+            "Radarr"
+            "Lidarr"
+          ];
     }
   );
 
