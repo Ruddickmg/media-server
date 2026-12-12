@@ -28,7 +28,7 @@ def log(message):
     print(f"library-deletions: {message}", file=sys.stderr, flush=True)
 
 
-def mover_generation(path):
+def file_generation(path):
     if not path:
         return None
     try:
@@ -36,6 +36,19 @@ def mover_generation(path):
     except FileNotFoundError:
         return None
     return info.st_mtime_ns
+
+
+def storage_generation(args):
+    # The lock is truncated when a pass starts, so its mtime changes even if
+    # the pass finishes before the second sample.
+    return (file_generation(args.mover_lock), file_generation(args.mover_active))
+
+
+def mover_busy(args):
+    # media-tier writes this marker just before relocating files and removes
+    # it on exit. The lock alone is not enough: a scan that begins while a
+    # pass is already running would see an unchanged lock mtime.
+    return bool(args.mover_active) and os.path.exists(args.mover_active)
 
 
 @dataclass
@@ -193,6 +206,10 @@ class Watcher:
     def __init__(self, args):
         self.args = args
         self.associations = {}
+        # Snapshot from before the last rebuild. Deletions that happen while a
+        # scan is running are read after it, when the deleted path is already
+        # absent from the fresh index.
+        self.previous_associations = {}
         self.deletions = {}
         self.moves = {}
         self.watch_paths = {}
@@ -225,44 +242,59 @@ class Watcher:
             self.watch_paths[wd] = dirpath
             watched.add(dirpath)
 
-    def reindex(self):
-        now = time.monotonic()
+    def association_for(self, path):
+        if path in self.associations:
+            return self.associations[path]
+        # The event was queued while the last scan was running, so the file is
+        # absent from the new index but present in the snapshot before it.
+        return self.previous_associations.get(path)
+
+    def storage_scan(self):
+        """Return fresh library/torrent indexes, or None if the view is torn."""
         if not self.mounts_ok():
-            # Retry the cheap mount check sooner than a full rescan.
-            self.next_reindex = now + 30
-            return
-        generation = mover_generation(self.args.mover_lock)
+            return None
+        if mover_busy(self.args):
+            return None
+        generation = storage_generation(self.args)
         library = FileIndex.scan([self.args.library_root])
         torrents = FileIndex.scan(self.args.torrent_root)
-        if mover_generation(self.args.mover_lock) != generation:
+        if mover_busy(self.args) or storage_generation(self.args) != generation:
             # A group moved between branches while scanning, so the union
             # inode keys of the two trees do not line up. Scan again later.
-            log("mover changed storage during scan; reindexing later")
-            self.next_reindex = now + 60
+            log("mover changed storage during scan; indexes discarded")
+            return None
+        return library, torrents
+
+    def reindex(self):
+        now = time.monotonic()
+        scan = self.storage_scan()
+        if scan is None:
+            # Retry the cheap checks sooner than a full rescan. While a mover
+            # pass is running there is nothing useful to index anyway.
+            self.next_reindex = now + 30
             return
+        library, torrents = scan
+        self.previous_associations = self.associations
         self.associations = build_associations(library, torrents)
         self.refresh_watches()
         self.next_reindex = now + self.args.rescan_seconds
         log(f"indexed {len(self.associations)} library link(s)")
 
     def process_deletions(self):
-        if not self.deletions or not self.mounts_ok():
+        if not self.deletions:
             return
-        generation = mover_generation(self.args.mover_lock)
-        library = FileIndex.scan([self.args.library_root])
-        torrents = FileIndex.scan(self.args.torrent_root)
-        if mover_generation(self.args.mover_lock) != generation:
-            # The mover changes a hardlink group's branch and therefore its
-            # union inode key. A torn scan could mistake a file that is still
-            # in the library for a removed one, so keep the deletions pending.
-            log("mover changed storage during scan; will retry")
+        scan = self.storage_scan()
+        if scan is None:
+            # Keep pending deletions and revalidate them against a stable view.
             self.last_attempt = time.monotonic() + 60
             return
+        library, torrents = scan
         candidates = select_candidate_paths(self.deletions, library, torrents)
         if apply_labels(candidates, library, torrents, self.args):
             self.deletions.clear()
         # Pending deletions retain their old associations independently of this
         # refresh, so a failed Deluge call can be retried safely.
+        self.previous_associations = self.associations
         self.associations = build_associations(library, torrents)
         self.refresh_watches()
         self.next_reindex = time.monotonic() + self.args.rescan_seconds
@@ -275,6 +307,7 @@ class Watcher:
         while True:
             events = self.inotify.read(timeout=1000)
             now = time.monotonic()
+            scanned = False
             for event in events:
                 if event.mask & flags.Q_OVERFLOW:
                     log("event queue overflow; missed deletions will not be guessed")
@@ -282,6 +315,7 @@ class Watcher:
                     # their MOVED_TO may have been lost to the overflow.
                     self.moves.clear()
                     self.reindex()
+                    scanned = True
                     continue
                 if event.mask & flags.IGNORED:
                     self.watch_paths.pop(event.wd, None)
@@ -294,8 +328,9 @@ class Watcher:
 
                 if event.mask & flags.MOVED_FROM:
                     self.moves.pop(event.cookie, None)
-                    if not is_dir and path in self.associations:
-                        self.moves[event.cookie] = (path, self.associations[path], now)
+                    torrent_paths = None if is_dir else self.association_for(path)
+                    if torrent_paths is not None:
+                        self.moves[event.cookie] = (path, torrent_paths, now)
                     self.dirty = True
                 if event.mask & flags.MOVED_TO:
                     self.moves.pop(event.cookie, None)
@@ -303,8 +338,9 @@ class Watcher:
                 if event.mask & flags.CREATE:
                     self.dirty = True
                 if event.mask & flags.DELETE:
-                    if not is_dir and path in self.associations:
-                        self.deletions[path] = self.associations[path]
+                    torrent_paths = None if is_dir else self.association_for(path)
+                    if torrent_paths is not None:
+                        self.deletions[path] = torrent_paths
                     self.dirty = True
                 self.last_event = now
 
@@ -314,13 +350,23 @@ class Watcher:
                     del self.moves[cookie]
                     self.last_event = now
 
-            if self.deletions and now - self.last_event >= 2 and now - self.last_attempt >= 10:
+            # Only one rebuild per read cycle. An event queued while a scan is
+            # running is read next iteration, and the single previous
+            # association snapshot still predates it.
+            if (
+                not scanned
+                and self.deletions
+                and now - self.last_event >= 2
+                and now - self.last_attempt >= 10
+            ):
                 self.last_attempt = now
                 self.process_deletions()
-            if self.dirty and now - self.last_event >= 2:
+                scanned = True
+            if not scanned and self.dirty and now - self.last_event >= 2:
                 self.reindex()
                 self.dirty = False
-            if now >= self.next_reindex:
+                scanned = True
+            if not scanned and now >= self.next_reindex:
                 self.reindex()
 
 
@@ -334,6 +380,7 @@ def parse_args():
     parser.add_argument("--label", default=LABEL)
     parser.add_argument("--rescan-seconds", type=int, default=300)
     parser.add_argument("--mover-lock")
+    parser.add_argument("--mover-active")
     parser.add_argument("--deluge-url", default="http://127.0.0.1:8112/json")
     parser.add_argument("--deluge-password", default="deluge")
     args = parser.parse_args()

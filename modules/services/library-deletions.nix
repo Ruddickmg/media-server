@@ -14,6 +14,7 @@ let
       --torrent-root ${lib.escapeShellArg "${storage.unifiedPath}/data/torrents/complete"} \
       --torrent-root ${lib.escapeShellArg "${storage.unifiedPath}/data/torrents/xseeds"} \
       --mover-lock ${lib.escapeShellArg "${storage.ssdPath}/.media-tier.lock"} \
+      --mover-active ${lib.escapeShellArg "${storage.ssdPath}/.media-tier.active"} \
       --deluge-url http://127.0.0.1:8112/json \
       ${
         lib.concatMapStringsSep " " (mount: "--mount ${lib.escapeShellArg mount}") (
