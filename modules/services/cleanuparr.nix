@@ -104,6 +104,53 @@ let
     ]
   );
 
+  # Seeker instances are declared by name; arrInstanceId is generated when the
+  # instance row is created, so cleanuparr-init resolves it before the PUT.
+  seekerConfigFile = pkgs.writeText "cleanuparr-seeker.json" (
+    builtins.toJSON {
+      searchEnabled = true;
+      searchInterval = 10;
+      proactiveSearchEnabled = true;
+      selectionStrategy = "BalancedWeighted";
+      useRoundRobin = true;
+      postReleaseGraceHours = 6;
+      quietHoursEnabled = false;
+      quietHoursStart = "23:00:00";
+      quietHoursEnd = "07:00:00";
+      instances = map (name: {
+        inherit name;
+        enabled = true;
+        skipTags = [ ];
+        includeTags = [ ];
+        # Stop searching an instance while it already has this many active
+        # downloads, so the cutoff pass cannot keep stacking the queue.
+        activeDownloadLimit = 3;
+        # Queue Cleaner is disabled, so there are no strikes to discount.
+        ignoreStruckDownloads = false;
+        minCycleTimeDays = 7;
+        monitoredOnly = true;
+        # Missing items come from the arr wanted lists; this adds their
+        # cutoff-unmet items. The arr still applies its own upgrade rules, so
+        # profiles with upgrades disabled produce no upgrade candidates.
+        useCutoff = true;
+        # CF-score upgrades need a cutoff format score in every quality
+        # profile plus a score sync job; the quality cutoff covers upgrades.
+        useCustomFormatScore = false;
+        recentGrabWindowHours = 24;
+        sonarrSearchMode = "Auto";
+        radarrReleaseGate = "ReleaseDate";
+        # Rest an item after three searches in a row find nothing instead of
+        # retrying it every cycle; backoff doubles per miss up to 8 cycles.
+        restUnitsEnabled = true;
+        restMaxDays = 30;
+      }) [
+        "Sonarr"
+        "Radarr"
+        "Lidarr"
+      ];
+    }
+  );
+
   downloadCleanerFile = pkgs.writeText "cleanuparr-download-cleaner.json" (
     builtins.toJSON {
       enabled = true;
@@ -421,6 +468,25 @@ in
             apiKeyApi POST "/api/configuration/$type/instances" "$instance_json" || fail "failed to create $name instance"
           fi
         done
+
+        # Join the declarative Seeker instance names against the live instance
+        # list: arrInstanceId is a database-generated GUID, so the PUT body
+        # cannot be rendered in Nix.
+        apiKeyApi GET /api/configuration/seeker || fail "failed to read seeker config"
+        if ! SEEKER_JSON=$(jq -c --slurpfile desired ${seekerConfigFile} '
+              $desired[0] as $cfg
+              | ([ .instances[] | { key: .instanceName, value: .arrInstanceId } ] | from_entries) as $ids
+              | ($cfg.instances | map(
+                  . as $want
+                  | $ids[$want.name] as $id
+                  | if $id == null then error("no Cleanuparr instance named \($want.name)") else . end
+                  | (($want + { arrInstanceId: $id }) | del(.name))
+                )) as $resolved
+              | $cfg + { instances: $resolved }
+            ' <<<"$RESPONSE_BODY"); then
+          fail "failed to resolve Seeker instances"
+        fi
+        apiKeyApi PUT /api/configuration/seeker "$SEEKER_JSON" || fail "failed to update seeker config"
 
         apiKeyApi PUT /api/configuration/download_cleaner "$(cat ${downloadCleanerFile})" || fail "failed to update download cleaner"
 
