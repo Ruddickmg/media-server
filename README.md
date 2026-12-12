@@ -379,7 +379,7 @@ media-server.deluge.diskGuard.notify = false;               # disable Gotify ale
 
 ### Deleting media completely
 
-The SMB `media` share is read-only, so media cannot be deleted over the NAS. Delete from the Plex UI or over SSH using paths under `/media/data/library` (not the raw `/mnt/ssd` or `/mnt/hdd*` branch paths). The `library-deletions` watcher labels the original and cross-seed torrents after all library-linked payload files are gone; torrents that were never imported are left alone. Cleanuparr's `library-deleted` rule then removes those torrents and their torrent-side source links. Deletions missed while the watcher is stopped are not reconstructed.
+The SMB `media` share is read-only, so media cannot be deleted over the NAS. Delete from the Plex UI or over SSH using paths under `/media/data/library` (not the raw `/mnt/ssd` or `/mnt/hdd*` branch paths).
 
 Open `https://media-server.tailbac0df.ts.net:11011` to review cleanup activity. Cleanuparr runs in dry-run mode by default; to apply cleanup actions, set:
 
