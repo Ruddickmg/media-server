@@ -336,6 +336,7 @@ in
             lidarr = { };
             cross-seed = { };
             cleanuparr-unlinked = { };
+            library-deleted = { };
           };
         };
       };

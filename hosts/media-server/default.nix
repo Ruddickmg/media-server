@@ -22,6 +22,7 @@ in
     ../../modules/services/tailscale.nix
     ../../modules/services/deluge.nix
     ../../modules/services/cleanuparr.nix
+    ../../modules/services/library-deletions.nix
     ../../modules/services/unpackerr.nix
     ../../modules/services/prowlarr.nix
     ../../modules/services/sonarr.nix

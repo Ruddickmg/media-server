@@ -117,10 +117,10 @@ let
   seedingRulesFile = pkgs.writeText "cleanuparr-seeding-rules.json" (
     builtins.toJSON [
       {
-        name = "unlinked-torrents";
+        name = "library-deleted";
         body = {
-          name = "unlinked-torrents";
-          categories = [ "cleanuparr-unlinked" ];
+          name = "library-deleted";
+          categories = [ "library-deleted" ];
           trackerPatterns = [ ];
           tagsAny = [ ];
           tagsAll = [ ];
@@ -139,7 +139,8 @@ let
 
   unlinkedConfigFile = pkgs.writeText "cleanuparr-unlinked-config.json" (
     builtins.toJSON {
-      enabled = true;
+      # Only the explicit library-deletions watcher may trigger cleanup.
+      enabled = false;
       targetCategory = "cleanuparr-unlinked";
       useTag = false;
       # Only links in the library count. Links inside the torrent tree (the

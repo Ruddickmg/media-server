@@ -73,6 +73,15 @@ Everything that hardlinks or renames media files goes through the `/media` merge
 - **Primary group `media`, not supplementary.** A FUSE request header carries only the caller's primary gid, and mergerfs (< 2.42) switches fsuid/fsgid to it for branch-side operations — supplementary groups and capabilities (e.g. CAP_FOWNER) do not cross. With `fs.protected_hardlinks=1`, hardlinking a file you don't own then requires the file to be group-writable by that primary gid. Every media-touching service (sonarr, radarr, lidarr, bazarr, unpackerr, deluge, plex, cross-seed) runs with primary group `media` for this reason.
 - **One `ReadWritePaths` bind per link/rename scope.** Under `ProtectSystem=strict` (or any mount-namespacing option), each `ReadWritePaths` entry becomes a separate bind mount, and `link(2)`/`rename(2)` fail with EXDEV across different bind mounts even on the same filesystem (the kernel compares vfsmounts, not st_dev). List a single common ancestor (e.g. `/media/data`) instead of per-tree entries.
 
+## Library deletion cleanup
+
+- `library-deletions` keeps only in-memory library-to-torrent path associations. Missed events and deletions while the watcher is down are intentionally ignored rather than inferred.
+- The watcher monitors `/media`, so raw SSD/HDD branch deletions (including mover unlinks) are not reported. SSH deletions should use `/media/data/library` paths.
+- The watcher labels through Deluge's loopback web JSON API on `127.0.0.1:8112` (same `deluge` password as Cleanuparr). Do not reintroduce a Twisted daemon client; it cannot restart a reactor across deletion batches.
+- The watcher discards a scan that spans a change to the media-tier lock file (`/mnt/ssd/.media-tier.lock`) or the active marker (`/mnt/ssd/.media-tier.active`), and refuses to index while the marker exists. The lock is only truncated at pass start, so its mtime cannot detect a scan that begins mid-pass. Moving a hardlink group between branches changes its union inode key, so a torn scan could mark a torrent gone while its library link still exists.
+- Events read after a rebuild fall back to the association snapshot from before it. An unlink that lands during a long scan is queued, and the fresh index no longer contains its path; without the snapshot the deletion would be silently dropped. Keep at most one rebuild per event-read cycle so the single previous snapshot always predates queued events.
+- Cleanuparr's unlinked detection is disabled. Only the `library-deleted` label triggers deletion; multi-file torrents are labeled only after every library-linked payload file is gone.
+
 ## Mover crash recovery
 
 - A staging dir is journaled (`<stage>/.inflight`) before the first link is installed. Never delete a journaled staging dir, and never delete the journal before target hardlinks/statistics are verified, `sync -f <target>` succeeds, and sources are removed. A journal-free staging dir is an interrupted rsync and is safe to sweep.
