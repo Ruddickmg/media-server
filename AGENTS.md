@@ -82,6 +82,7 @@ Everything that hardlinks or renames media files goes through the `/media` merge
 - The watcher discards a scan that spans a change to the media-tier lock file (`/mnt/ssd/.media-tier.lock`) or the active marker (`/mnt/ssd/.media-tier.active`), and refuses to index while the marker exists. The lock is only truncated at pass start, so its mtime cannot detect a scan that begins mid-pass. Moving a hardlink group between branches changes its union inode key, so a torn scan could mark a torrent gone while its library link still exists.
 - Events read after a rebuild fall back to the association snapshot from before it. An unlink that lands during a long scan is queued, and the fresh index no longer contains its path; without the snapshot the deletion would be silently dropped. Keep at most one rebuild per event-read cycle so the single previous snapshot always predates queued events.
 - Cleanuparr's unlinked detection is disabled. Only the `library-deleted` label triggers deletion; multi-file torrents are labeled only after every library-linked payload file is gone.
+- A deletion is only labeled when the path is still absent after `--delete-grace-seconds` and no file exists at that path in the fresh scan. Replacement is not removal: an *arr upgrade overwrites the same path (naming has no quality token), and `moveonenospc`/branch moves change the inode while the file stays. The inode-presence check alone cannot see those, so do not drop the path-exists guard.
 
 ## Mover crash recovery
 
