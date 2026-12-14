@@ -55,11 +55,13 @@ def mover_busy(args):
 class FileIndex:
     by_path: dict[str, tuple[int, int]]
     by_inode: dict[tuple[int, int], set[str]]
+    errors: int = 0
 
     @classmethod
     def scan(cls, roots: Iterable[str]):
         by_path = {}
         by_inode = defaultdict(set)
+        errors = 0
 
         def walk_error(error):
             raise error
@@ -74,16 +76,21 @@ class FileIndex:
                     path = os.path.join(dirpath, filename)
                     try:
                         info = os.stat(path, follow_symlinks=False)
-                    except OSError:
+                    except FileNotFoundError:
                         # The entry can disappear during a scan. The event that
                         # removed it is handled separately.
+                        continue
+                    except OSError:
+                        # An unreadable entry is not a missing one. Counting it
+                        # keeps a partial index from looking like a deletion.
+                        errors += 1
                         continue
                     if not stat.S_ISREG(info.st_mode):
                         continue
                     key = (info.st_dev, info.st_ino)
                     by_path[path] = key
                     by_inode[key].add(path)
-        return cls(by_path, dict(by_inode))
+        return cls(by_path, dict(by_inode), errors)
 
 
 def build_associations(library: FileIndex, torrents: FileIndex):
@@ -98,6 +105,14 @@ def build_associations(library: FileIndex, torrents: FileIndex):
 def select_candidate_paths(deletions, library: FileIndex, torrents: FileIndex):
     candidates = {}
     for library_path, old_torrent_paths in deletions.items():
+        # An *arr upgrade replaces the old release at the same path (the naming
+        # formats carry no quality token), so the old hardlink disappears while
+        # a new file takes its place. That is not a removal: the torrent should
+        # keep seeding until its tracker requirement is met, so never label a
+        # path that has been recreated, whatever its new inode is.
+        if library_path in library.by_path:
+            log(f"{library_path} was replaced; not labeling")
+            continue
         current_keys = {
             torrents.by_path[path]
             for path in old_torrent_paths
@@ -195,7 +210,11 @@ def apply_labels(candidates, library, torrents, args):
             return True
         for torrent_id in sorted(selected):
             deluge_call(opener, args.deluge_url, "label.set_torrent", [torrent_id, args.label])
-        log(f"labeled {len(selected)} torrent(s) with {args.label}")
+        names = ", ".join(
+            str(torrents_status.get(torrent_id, {}).get("name", torrent_id))
+            for torrent_id in sorted(selected)
+        )
+        log(f"labeled {len(selected)} torrent(s) with {args.label}: {names}")
         return True
     except Exception as error:
         log(f"Deluge operation failed: {error}")
@@ -211,6 +230,7 @@ class Watcher:
         # absent from the fresh index.
         self.previous_associations = {}
         self.deletions = {}
+        self.deletion_times = {}
         self.moves = {}
         self.watch_paths = {}
         self.dirty = False
@@ -258,6 +278,12 @@ class Watcher:
         generation = storage_generation(self.args)
         library = FileIndex.scan([self.args.library_root])
         torrents = FileIndex.scan(self.args.torrent_root)
+        if library.errors or torrents.errors:
+            log(
+                f"could not stat {library.errors + torrents.errors} "
+                "entries; indexes discarded"
+            )
+            return None
         if mover_busy(self.args) or storage_generation(self.args) != generation:
             # A group moved between branches while scanning, so the union
             # inode keys of the two trees do not line up. Scan again later.
@@ -283,15 +309,30 @@ class Watcher:
     def process_deletions(self):
         if not self.deletions:
             return
+        now = time.monotonic()
+        grace = self.args.delete_grace_seconds
+        # An import that replaces the old file can leave the path missing for a
+        # while. Only act on deletions that stayed absent for the whole window;
+        # select_candidate_paths then rejects a path that was recreated anyway.
+        ready = {
+            path: torrent_paths
+            for path, torrent_paths in self.deletions.items()
+            if now - self.deletion_times.get(path, now) >= grace
+        }
+        if not ready:
+            self.last_attempt = now
+            return
         scan = self.storage_scan()
         if scan is None:
             # Keep pending deletions and revalidate them against a stable view.
             self.last_attempt = time.monotonic() + 60
             return
         library, torrents = scan
-        candidates = select_candidate_paths(self.deletions, library, torrents)
+        candidates = select_candidate_paths(ready, library, torrents)
         if apply_labels(candidates, library, torrents, self.args):
-            self.deletions.clear()
+            for path in ready:
+                self.deletions.pop(path, None)
+                self.deletion_times.pop(path, None)
         # Pending deletions retain their old associations independently of this
         # refresh, so a failed Deluge call can be retried safely.
         self.previous_associations = self.associations
@@ -341,12 +382,14 @@ class Watcher:
                     torrent_paths = None if is_dir else self.association_for(path)
                     if torrent_paths is not None:
                         self.deletions[path] = torrent_paths
+                        self.deletion_times[path] = now
                     self.dirty = True
                 self.last_event = now
 
             for cookie, (path, torrent_paths, timestamp) in list(self.moves.items()):
                 if now - timestamp >= 5:
                     self.deletions[path] = torrent_paths
+                    self.deletion_times[path] = now
                     del self.moves[cookie]
                     self.last_event = now
 
@@ -379,6 +422,7 @@ def parse_args():
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--label", default=LABEL)
     parser.add_argument("--rescan-seconds", type=int, default=300)
+    parser.add_argument("--delete-grace-seconds", type=int, default=60)
     parser.add_argument("--mover-lock")
     parser.add_argument("--mover-active")
     parser.add_argument("--deluge-url", default="http://127.0.0.1:8112/json")
