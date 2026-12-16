@@ -227,11 +227,11 @@ in
     };
     deleteAfterSeedHours = lib.mkOption {
       type = lib.types.numbers.nonnegative;
-      default = 0;
+      default = 336;
       description = ''
         Hours a `library-deleted` torrent must seed before Cleanuparr removes
-        it. Zero removes it at the next hourly run; set this to the tracker's
-        minimum seed time to avoid hit-and-runs.
+        it. The default is two weeks to avoid hit-and-runs. Set it to your
+        tracker's minimum seed time if that differs.
       '';
     };
   };
