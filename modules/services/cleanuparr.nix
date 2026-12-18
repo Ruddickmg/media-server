@@ -177,10 +177,7 @@ let
           privacyType = "Both";
           maxRatio = -1;
           minSeedTime = 0;
-          # Cleanuparr deletes once this many hours of seeding are reached; 0
-          # deletes at the next run. Set it to the tracker's minimum to avoid a
-          # hit-and-run when media is removed soon after download.
-          maxSeedTime = cfg.deleteAfterSeedHours;
+          maxSeedTime = cfg.minSeedTimeHours;
           minSeeders = 0;
           maxInactiveDays = -1;
           deleteSourceFiles = true;
@@ -225,13 +222,12 @@ in
       default = true;
       description = "Run Cleanuparr in dry-run mode without applying cleanup actions.";
     };
-    deleteAfterSeedHours = lib.mkOption {
+    minSeedTimeHours = lib.mkOption {
       type = lib.types.numbers.nonnegative;
-      default = 336;
+      default = 168;
       description = ''
         Hours a `library-deleted` torrent must seed before Cleanuparr removes
-        it. The default is two weeks to avoid hit-and-runs. Set it to your
-        tracker's minimum seed time if that differs.
+        it. The default is one week.
       '';
     };
   };
